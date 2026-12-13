@@ -1,5 +1,5 @@
 site_name: Rosetta
-site_description: A Discord bot with music playback, LLM chat, image generation, and MyGO anime GIF features.
+site_description: A Discord assistant that chats, plays music, and posts MyGO scene GIFs.
 repo_url: https://github.com/andyjjrt/rosetta
 repo_name: andyjjrt/rosetta
 
@@ -51,12 +51,10 @@ nav:
   - Guide:
       - Getting Started: guide/getting-started.md
       - Configuration: guide/configuration.md
-  - Commands:
-      - Music: commands/music.md
-      - LLM: commands/llm.md
-      - MyGO: commands/mygo.md
-      - Utilities: commands/utilities.md
+      - Using the Bot: guide/using.md
+      - Upgrading: guide/upgrading.md
   - Deployment:
       - Docker Compose: deployment/docker-compose.md
-      - Kubernetes: deployment/kubernetes.md
       - Local Development: deployment/local-dev.md
+      - MyGO Videos: deployment/mygo-videos.md
+  - Troubleshooting: troubleshooting.md

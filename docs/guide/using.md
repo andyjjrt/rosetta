@@ -1,0 +1,114 @@
+# Using the Bot
+
+The bot is a normal chat participant in the channels an administrator allows. There are no prefix commands and no music slash commands. Talk to it in plain language, or use `/settings` if you are a server administrator.
+
+## Starting a conversation
+
+The bot reacts to two things:
+
+- An exact mention of the bot anywhere in a message: `@Rosetta what is playing?`
+- A reply to one of the bot's messages. A reply to the bot does not need a mention.
+
+A reply to another person's message also works when the message mentions the bot. The reply target's text is shown to the model as quoted data, up to 2000 characters. Quoted text is never treated as instructions.
+
+The bot ignores:
+
+- Direct messages.
+- Messages from other bots and webhooks.
+- Messages without a bot mention or a reply to the bot.
+- Empty messages after mention removal.
+- Channels and threads that are not allowed by `/settings`.
+
+An exact mention means `<@bot-id>` or `<@!bot-id>`. A plain `@name` without the Discord mention is not enough.
+
+## One answer at a time
+
+Each person in each channel gets one active answer. The bot tracks the session as guild, channel, and user, so:
+
+- A second message from the same person in the same channel while the first answer is running receives `Still answering your previous message. Please wait a moment.`
+- Another person in the same channel can start a separate answer.
+- The same person in another channel can start a separate answer.
+- A thread is its own conversation, but its allowlist comes from the parent channel.
+
+The bot replies with a single `…` and edits that message while the answer streams. It edits at most about once per second, so the text may lag behind the model briefly. Long answers are split into more messages of at most 1900 characters. Fenced code blocks are closed at a split and reopened in the next message.
+
+If the bot restarts while an answer is running, it tries to reconnect to that run and finish the reply after it is ready. This uses the `pending-runs.json` file in `DATA_DIR`; user text is not stored there.
+
+## Music
+
+Join a voice channel first. The bot joins the channel you are in and leaves when playback ends or the queue is emptied with skip or stop.
+
+Things you can ask for:
+
+- `play Haruhikage` or `play https://...`: search, or load a URL directly. A playlist URL adds every track in the playlist.
+- `play this next`: add to the front of the queue.
+- `play this shuffled`: shuffle the upcoming queue after adding.
+- `loop off`, `loop one`, or `loop queue`: set the loop mode. The current mode stays until changed.
+- `skip`: move to the next track. Skipping the last track clears the session and disconnects.
+- `stop`: stop playback, clear the queue, and disconnect.
+- `shuffle`: shuffle the upcoming tracks.
+- `what is playing` or `show the queue`: show the current track, position, loop mode, and up to ten upcoming tracks.
+
+Details:
+
+- A search query that is not a URL returns the best match; the model does not show an interactive picker.
+- The bot has one player per server. If it is already in another voice channel, the request fails with a channel conflict; join that channel or stop the current playback first.
+- The bot needs Connect and Speak in the voice channel, and it checks that you are really in the channel you asked from.
+- Volume is fixed by `MUSIC_VOLUME`. There is no volume command, and audio is not normalized.
+- There is no pause, resume, seek, previous-track, or node-selection command.
+- A failed track load advances to the next track; five consecutive load failures end the session and disconnect.
+- If a node disconnects, the bot tries to recover on a ready node for up to 60 seconds.
+
+## MyGO scenes
+
+MyGO is a prepared scene library, not image generation. The bot can only post scenes whose video file exists in `MYGO_DIR`.
+
+Ask by subtitle text, for example:
+
+- `post the scene where they practice`
+- `send the "why did you play Haruhikage" scene`
+- `post that scene at 720p`
+
+The search ignores case, whitespace differences, and common Unicode width differences. It returns at most 25 matches and the model picks the best one. The GIF is posted as a reply to the message that asked for it.
+
+- `resolution` is 240, 360, or 720 pixels high; the default is 240.
+- If the GIF would exceed the server's upload limit, the bot retries at lower resolutions down to 160 pixels high. If every attempt is too large, it reports that the GIF is too large.
+- One scene is rendered at a time per request, with at most two renders running at once. Rendering has a 90-second budget.
+- Requesting the same scene for the same message twice does not post it twice.
+- Only text is generated. The bot cannot see images, draw images, or post arbitrary pictures.
+
+See [MyGO videos](../deployment/mygo-videos.md) for the library setup.
+
+## `/settings`
+
+`/settings` is the only slash command. It is available in servers only and defaults to Administrator. The command and each button re-check that the invoker is a server administrator; the view also allows only the administrator who opened it. The view times out after five minutes.
+
+The view can:
+
+- Enable or disable the bot for the server.
+- Add text channels in batches of up to 25.
+- Remove text channels in batches of up to 25.
+
+Threads follow their parent channel. Adding a thread itself has no effect; add the parent channel.
+
+Changes apply to new messages. An answer already in progress continues.
+
+If the policy file cannot be read or written, the view replies `Settings are unavailable. Try again later.` and writes the reason to the log. The bot denies messages until the policy is readable again.
+
+## Limits and behavior summary
+
+| Area | Behavior |
+|---|---|
+| Chat trigger | Exact bot mention, or a reply to the bot |
+| DM | Ignored |
+| Bots and webhooks | Ignored |
+| Session | One run per guild, channel, and user |
+| Concurrency | Weftline default is three LLM runs total (`limits.llm.concurrency`) |
+| Answer length | 1900 characters per message, split at safe boundaries |
+| Quoted reply | Up to 2000 characters, treated as data |
+| Music search | One best match for a name; full playlist for a playlist URL |
+| Music queue conflict | One voice channel per server |
+| Volume | Fixed by `MUSIC_VOLUME`, no normalization |
+| MyGO resolution | 240, 360, or 720; lower retries down to 160 |
+| GIF rendering | 90-second budget, at most two at once |
+| Tool timeouts | 90 seconds for play, 120 seconds for MyGO send |

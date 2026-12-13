@@ -1,51 +1,102 @@
 # Getting Started
 
-Rosetta is a Discord bot built with [discord.py](https://github.com/Rapptz/discord.py). It provides music playback, LLM-powered chat, image generation, and MyGO!!!!! anime GIF generation.
-
-## Tech Stack
-
-- **Python 3.12** with [discord.py](https://github.com/Rapptz/discord.py)
-- **Lavalink** via [lava-lyra](https://github.com/ParrotXray/lava-lyra) for music playback
-- **OpenAI-compatible API** for LLM chat & image generation
-- **Langfuse** for LLM observability & tracing
-- **FFmpeg** + **ffmpeg-python** for GIF generation
-- **Kubernetes** client for Lavalink node auto-discovery
-- **uv** for dependency management
-- **Docker** (Alpine-based) for deployment
-
-## Quick Start
-
-The fastest way to get Rosetta running is with Docker Compose:
-
-```bash
-docker compose up -d
-```
-
-See [Docker Compose Deployment](/deployment/docker-compose) for the full setup, or [Local Development](/deployment/local-dev) to run from source.
+This page takes you from a Discord application to a working bot. The bot needs Docker, an LLM endpoint, and a Discord token.
 
 ## Prerequisites
 
-Before deploying, you'll need:
+- Docker with the Compose plugin, on an `amd64` host. The Weftline image is published for `linux/amd64` only.
+- A Discord application.
+- An OpenAI-compatible LLM endpoint and its model name.
+- Optional: `yt-dlp`, `ffmpeg`, `wget`, and disk space for the MyGO scene library.
+- Optional: FFmpeg and ffprobe on the host when developing without Docker.
 
-1. A **Discord bot token** — create one at the [Discord Developer Portal](https://discord.com/developers/applications)
-2. A **Lavalink server** — included in the Docker Compose setup
-3. _(Optional)_ An **OpenAI-compatible API** endpoint for LLM features
-4. _(Optional)_ A **Langfuse** instance for LLM observability
+## Create the Discord application
 
-## Discord Application Emojis
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and create a new application.
+2. Open **Bot**, reset the token, and copy it into `BOT_TOKEN`. Treat the token as a secret.
+3. Open **Bot > Privileged Gateway Intents** and enable **Message Content**. The bot reads mention and reply text, so Discord requires this privileged intent. Without it the bot logs the missing intent and exits.
+4. Invite the bot with the `bot` and `applications.commands` scopes:
 
-Upload the following emojis to your Discord application for the bot UI to work correctly:
+   ```text
+   https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot%20applications.commands&permissions=274881154048
+   ```
 
-- `success`, `error`, `youtube`
-- `progress_start`, `progress`, `progress_mix`, `progress_fill`
-- `progress_end`, `progress_fill_end`, `progress_start_0`
+   Replace `123456789012345678` with your application ID. That permission value grants View Channels, Send Messages, Send Messages in Threads, Read Message History, Attach Files, Connect, and Speak. Read Message History is used for quoted replies; Attach Files is used for MyGO GIFs. The bot does not need Administrator.
 
-## MyGO Video Data
+`/settings` is a guild command. Install the bot in a server, not as a user app.
 
-If you want to use the `/mygo` command, preprocess the anime video data:
+## Configure the environment
+
+Copy the example file and replace the placeholders:
+
+```bash
+cp .env.example .env
+```
+
+The required values are:
+
+| Variable | What to put there |
+|---|---|
+| `BOT_TOKEN` | The Discord bot token |
+| `WEFTLINE_TOKEN` | A shared secret for the bot and Weftline; use `openssl rand -hex 24` |
+| `MCP_BEARER_TOKEN` | A shared secret for the bot and Weftline; use `openssl rand -hex 24` |
+| `GOLALINK_PASSWORD` | A shared password for the bot and Golalink |
+| `LLM_BASE_URL` | The OpenAI-compatible API base URL |
+| `LLM_API_KEY` | The API key |
+| `LLM_DEFAULT_MODEL` | The model name Weftline should use |
+
+`WEFTLINE_TOKEN` must be at least 16 characters. `MCP_BEARER_TOKEN` must be at least 32 characters. The other variables in the file have working defaults for the Compose setup; see [Configuration](configuration.md) before changing them.
+
+Do not commit `.env`.
+
+## Start the services
+
+```bash
+docker compose up -d
+docker compose logs -f rosetta
+```
+
+Compose starts three services: `rosetta`, `weftline`, and `golalink`. No ports are published. The bot retries Weftline and Golalink in the background, so the start order does not matter. Wait for the bot to log that it is ready as the application user.
+
+## Allow a channel
+
+**Nothing answers until a channel is allowed.**
+
+In every server where the bot should work:
+
+1. Run `/settings`. Only server administrators can open it.
+2. Press **Enable**.
+3. Use **Add text channels** to select one or more text channels. The view accepts up to 25 channels per batch; add more in another batch if needed.
+4. Dismiss the ephemeral message when you are done. The view also expires after five minutes.
+
+Messages in other channels are ignored. A thread uses its parent channel's allowlist; allowing the parent is enough. The view is valid for five minutes, and only the administrator who opened it can use its buttons.
+
+To stop the bot in a server, run `/settings` again and press **Disable**.
+
+## Try it
+
+In an allowed channel:
+
+- Mention the bot and ask a question: `@Rosetta what can you do?`
+- Reply to one of the bot's messages. A reply to the bot does not need an explicit mention.
+- Join a voice channel and ask for a song: `@Rosetta play Haruhikage`.
+- Ask for a MyGO scene after preparing the videos: `@Rosetta post the scene where they practice`.
+
+The bot replies with `…`, then edits that message with the streaming answer. Long answers continue in more messages.
+
+## Optional: MyGO videos
+
+MyGO does not prevent startup. Until the scene library exists, MyGO search returns `unavailable`.
 
 ```bash
 bash scripts/mygo-ave-preprocess.sh
 ```
 
-This generates the video segments and metadata in the `mygo-ave-video/` directory.
+The script creates `mygo-ave-video/` with `data.json` and one video per episode. See [MyGO videos](../deployment/mygo-videos.md) for requirements and behavior.
+
+## Next
+
+- [Configuration](configuration.md)
+- [Using the bot](using.md)
+- [Docker Compose deployment](../deployment/docker-compose.md)
+- [Troubleshooting](../troubleshooting.md)

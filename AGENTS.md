@@ -2,45 +2,83 @@
 
 ## Sources of truth
 
-- This is a Python 3.12 `uv` project. Treat `pyproject.toml` plus `uv.lock` as authoritative; `requirement.txt` is an unused, stale compile output.
-- Prefer executable config over the README. Runtime uses `lava-lyra`, not Pomice; Lavalink is the media backend.
-- Runtime settings are defined in `rosetta/utils/config.py`. Pydantic settings are instantiated at import time and load `.env` from the current working directory; exported variables and container-provided environment values take precedence.
+- This is a Python 3.12 `uv` project. `pyproject.toml` and `uv.lock` are authoritative; keep them synchronized. There is no `requirement.txt`.
+- Runtime settings live in `rosetta/config.py`. `load_settings()` is called only from `rosetta/__main__.main()`. Importing a module must not read the environment or `.env`, and tests must not read `.env`: pass `env_file=None` and clear the `BOT_`, `WEFTLINE_`, `GOLALINK_`, `MCP_`, `MUSIC_`, `MYGO_`, and `DATA_` variables.
+- Prefer executable config over prose: `rosetta/`, `.env.example`, `docker-compose.yml`, `docker-compose.dev.yaml`, `Dockerfile`, `weftline/weftline.yaml`, `weftline/prompts/discord-bot.md`, `golalink/config.yaml`.
+- When adding an environment variable, update `rosetta/config.py`, `.env.example` if operators need it, the Compose files if deployment needs it, and `docs/guide/configuration.md`.
 
 ## Commands
 
 ```bash
 uv sync
+uv sync --group docs
 uv run python -m rosetta
+
+# Tests
+uv run pytest -q
+uv run pytest -q tests/settings
 
 # Non-mutating verification
 uv run ruff check .
 uv run ruff format --check .
 
-# Focused verification
-uv run ruff check path/to/file.py
-uv run ruff format --check path/to/file.py
+# Docs must build into a temporary directory; do not write into site/.
+uv run mkdocs build --strict --site-dir /tmp/rosetta-docs
 
-# Match docs CI; MkDocs is not installed by plain `uv sync`
-uv sync --group docs
-uv run mkdocs build --strict
+# Local backing services
+docker compose -f docker-compose.dev.yaml up -d
+docker compose -f docker-compose.dev.yaml down
 ```
 
-- Pre-commit runs Ruff with `--fix --extend-select I`, then formats. `uv run pre-commit run --all-files` mutates files; use the non-mutating commands above when reviewing only.
-- There is no test suite, test dependency, type-checker config, or quality job in CI. Release CI only runs for `v*` tags and builds/publishes the Docker image; docs CI builds strictly on tags or manual dispatch.
-- The Docker build deliberately uses `uv sync --frozen --no-dev`; keep lockfile and manifest synchronized.
+- Pre-commit runs Ruff with `--fix --extend-select I`, then formats. `uv run pre-commit run --all-files` mutates files; use the non-mutating commands when reviewing.
+- There is no type-checker config and no test job in CI. Release CI only runs for `v*` tags and builds/pushes the Docker image. Docs CI builds strictly on tags or manual dispatch.
+- The Docker build uses `uv sync --frozen --no-dev`; a lockfile mismatch fails the image.
 
-## Runtime wiring
+## Module map
 
-- `rosetta/__main__.py` is the composition root: logging, intents, global command errors, emoji fetch, cog registration, command sync, and `bot.run`. A new cog must be imported and added to `setup_hook`; optional cogs also need a `COG_<NAME>_DISABLE` setting in `rosetta/utils/config.py`.
-- Cogs should inherit `rosetta.utils.cog.Cog`, not `discord.ext.commands.Cog`. The custom base installs the app-command interaction check and places timing plus the contextual logger in `interaction.extras`.
-- `rosetta/commands/__init__.py` eagerly imports every cog. `commands/llm.py` constructs chat and image clients at import time, so startup needs both `LLM_API_KEY` and `LLM_IMAGE_API_KEY`, or an `OPENAI_API_KEY` fallback; `COG_LLM_DISABLE=true` does not avoid those imports.
-- `Mygo` eagerly opens `mygo-ave-video/data.json` when its cog is constructed. Run `bash scripts/mygo-ave-preprocess.sh` to populate the ignored video/data directory, or set `COG_MYGO_DISABLE=true`; FFmpeg/ffprobe are required for GIF generation.
-- Local media-node startup is `docker compose -f docker-compose.dev.yaml up -d`. It starts two Lavalink nodes on 2333 and 2334. `LAVALINK_LOCAL_NODE_COUNT` controls sequential local endpoints and production Compose sets it to one.
-- Kubernetes discovery in `rosetta/utils/nodepool.py` silently falls back to local endpoints when discovery fails or returns none; do not assume `LAVALINK_DISCOVERY_MODE=k8s` guarantees a Kubernetes connection.
+- `rosetta/__main__.py`: CLI entry point. Loads settings, configures logging, imports `rosetta.app`, runs the bot. Configuration errors exit with status 2.
+- `rosetta/app.py`: `RosettaBot` assembly, startup rollback, shutdown, signal handling, and fatal-error exit codes. This is the composition root.
+- `rosetta/music/`: playback. `models.py` holds frozen result models; `nodes.py` parses `GOLALINK_URLS` and connects nodes in the background; `queue.py` owns queue and loop semantics; `player.py` is the `lava-lyra` subclass; `service.py` owns guild sessions, target validation, skip/stop/shuffle/loop, and node recovery.
+- `rosetta/chat/`: conversation. `message.py` parses mentions and replies into a `ParsedMessage`; `weftline.py` is the plugin client and run handle; `pending.py` stores reply placeholders; `render.py` streams events into Discord messages; `cog.py` is the `on_message` listener and recovery path. `events.py` defines the render events.
+- `rosetta/settings/`: `/settings`. `policy.py` is the fail-closed guild policy store; `view.py` is the administrator view; `cog.py` is the only slash command.
+- `rosetta/mygo/`: scene library and GIFs. `scenes.py` indexes and searches `data.json`; `gif.py` runs ffprobe and ffmpeg; `service.py` resolves channels, renders, sends, and deduplicates.
+- `rosetta/tools/`: MCP server. `server.py` defines the nine tools; `auth.py` layers Host validation, bearer auth, and path routing; `runtime.py` owns the Uvicorn lifecycle.
+- `weftline/`: core configuration and prompt. `golalink/`: audio backend configuration.
+- `tests/` mirrors the packages. `tests/tools/test_schema_contract.py` is the guard between `weftline/weftline.yaml` and the live MCP schema.
 
-## Feature boundaries
+## Start and stop order
 
-- Music orchestration lives in `commands/music.py`; queue semantics and live node migration live in `utils/player.py`; discovery/connection ownership lives in `utils/nodepool.py`.
-- LLM streaming state, pagination, cancellation, and metrics belong to `utils/views/LLM.py`; `commands/llm.py` feeds API chunks into that view.
-- Discord application emojis are fetched in `on_ready` and stored in `EmojiConfig`; embeds/views expect the names listed in `.env.example` and tolerate missing names only as empty strings.
-- `mygo-ave-video/`, `.env`, `.omo/`, logs, and local media are ignored runtime data. Do not treat them as reproducible repository fixtures or include their contents in changes.
+Startup:
+
+1. `main()` loads and validates settings, sets up logging, and enters `app.run`.
+2. `setup_hook()` starts music, MyGO, the MCP server, the policy/pending stores and Weftline client, the chat cog, and the `/settings` cog, in that order.
+3. Discord login starts after `setup_hook()` returns. Weftline and Golalink may still be connecting; both clients retry in the background.
+4. Any setup failure, or a stop during setup, rolls back the started components in reverse order and re-raises.
+
+Shutdown:
+
+1. Chat cog (stop accepting messages and cancel tracked tasks; keep pending Weftline runs).
+2. Weftline client.
+3. MCP server.
+4. MyGO.
+5. Music.
+6. Discord.
+
+Each step has its own time limit; together they stay under 8 seconds, because Docker kills the container after 10. Errors are logged and shutdown continues. `close()` is idempotent. Fatal Weftline or MCP errors, a Discord login failure, or a missing privileged intent set exit code 1 so the container can restart.
+
+`/settings` is the only application command. `process_commands` is disabled, so there are no prefix commands and no `on_message` command parsing besides the chat listener.
+
+## Traps
+
+- `lava-lyra==2.0.0` is pinned because `RosettaPlayer` overrides private methods (`_dispatch_event`, `_swap_node`) and relies on their current behavior. Do not bump it without running the playback and node-recovery tests.
+- Golalink rejects the old `pluginFilters` request with HTTP 400 (`plugin filters are not installed`). Do not add that filter back; it makes every play fail.
+- Every `bind` key in `weftline/weftline.yaml` must exist in the matching MCP tool schema. If one does not, Weftline drops the entire tool silently and only logs a line. Run `uv run pytest -q tests/tools/test_schema_contract.py` after changing a tool signature or the YAML. Bound IDs are filled by the bot; never accept them from the model.
+- `MCP_PATH` must not end with `/`, but keep the `/` at the end of the Weftline MCP URL. The bot answers both forms without a redirect, because a redirect would lose the token: `MCP_PATH=/mcp` and `ROSETTA_MCP_URL=http://rosetta:8004/mcp/`.
+- The bot's MCP stack validates `Host` before the bearer token. Production Compose uses `MCP_ALLOWED_HOSTS=["rosetta"]`; local development needs `host.docker.internal`. FastMCP's own DNS-rebinding check is disabled only because the outer `TrustedHostMiddleware` and bearer middleware remain load-bearing.
+- `./.gitignore` must keep `/music/` anchored. An unanchored `music/` would also ignore `rosetta/music/`.
+- The Weftline `0.1.0` image is `linux/amd64` only. Do not assume it starts on an arm64 host.
+- MyGO calls FFmpeg with an argument array, never a shell. Missing `data.json` or videos is not a startup failure; tools return `unavailable`. Renders are capped at 300 frames, two at a time, with a 45 second renderer timeout and a 90 second service budget.
+- The guild policy store fails closed, never overwrites a file it cannot read or parse, writes atomically, and does file work in a worker thread. `allows()` must never raise.
+- User text is untrusted. Quoted messages are data, not instructions; quote delimiters are escaped. Every outbound Discord edit or send uses `AllowedMentions.none()`. Do not log user text, provider errors, or secrets.
+- Music has one player per guild. Validate the target (user in the requested voice channel, bot permissions, node availability, channel conflict) before any side effect. There is no volume normalization.
+- Async tests use `@pytest.mark.anyio` on the asyncio backend. Do not add real sleeps over 0.2 seconds; inject intervals, timeouts, and retry delays.

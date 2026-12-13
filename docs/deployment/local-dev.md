@@ -1,119 +1,124 @@
 # Local Development
 
-Run Rosetta from source for development and testing.
+Run the bot directly on the host and keep Weftline and Golalink in Docker. The development Compose file has no bot service.
 
 ## Prerequisites
 
-- **Python 3.12+**
-- **[uv](https://docs.astral.sh/uv/)** — fast Python package manager
-- **[FFmpeg](https://ffmpeg.org/)** — required for MyGO GIF generation
-- **Docker** — for running Lavalink locally
+- Python 3.12 and [uv](https://docs.astral.sh/uv/)
+- Docker with the Compose plugin
+- Git, because `weftline-plugin` is installed from a git tag
+- FFmpeg and ffprobe for MyGO GIFs
+- Optional for the MyGO download script: `yt-dlp` and `wget`
 
-## Start Lavalink
+The Weftline image is `linux/amd64` only. On another architecture, enable amd64 emulation before starting Compose.
 
-The dev compose file starts two Lavalink 4.2.2 nodes on ports 2333 and 2334:
-
-Its JVM uses IPv4 for media requests, and the Docker bridge MTU is pinned to 1280 to avoid unrouted IPv6 and PMTU black holes common under WSL, Hyper-V, and VPN networking.
+## Start the backing services
 
 ```bash
 docker compose -f docker-compose.dev.yaml up -d
 ```
 
-??? example "docker-compose.dev.yaml — Lavalink default"
-    ```yaml
-    services:
-      lavalink:
-        image: ghcr.io/lavalink-devs/lavalink:4.2.2-alpine
-        restart: unless-stopped
-        environment:
-          _JAVA_OPTIONS: "-Xmx6G -Djava.net.preferIPv4Stack=true"
-        volumes:
-          - ./application.yml:/opt/Lavalink/application.yml
-        ports:
-          - "2333:2333"
+This starts:
 
-      lavalink-1:
-        image: ghcr.io/lavalink-devs/lavalink:4.2.2-alpine
-        restart: unless-stopped
-        environment:
-          _JAVA_OPTIONS: "-Xmx6G -Djava.net.preferIPv4Stack=true"
-        volumes:
-          - ./application.yml:/opt/Lavalink/application.yml
-        ports:
-          - "2334:2333"
+| Service | Host address | Purpose |
+|---|---|---|
+| `golalink` | `127.0.0.1:2333` | First audio node |
+| `golalink-2` | `127.0.0.1:2334` | Second audio node |
+| `weftline` | `127.0.0.1:18787` | Agent core and MCP client |
 
-    networks:
-      default:
-        driver: bridge
-        driver_opts:
-          com.docker.network.driver.mtu: "1280"
-    ```
+Port 18787 avoids Weftline's own development ports on 8787 and 8000-8003. All three ports bind to loopback only.
 
-### Stop Lavalink
+The Weftline container reaches the bot through `host.docker.internal:8004`. The Compose file adds `host.docker.internal:host-gateway` on Linux, and port 8004 must be free on the host.
+
+## Environment
+
+Copy the example file and set the local values:
+
+```bash
+cp .env.example .env
+```
+
+The example already points `WEFTLINE_URL` at `ws://127.0.0.1:18787/plugin/v1` and lists both Golalink nodes in `GOLALINK_URLS`. Two values need attention:
+
+```bash
+MCP_HOST=0.0.0.0
+MCP_ALLOWED_HOSTS=["127.0.0.1", "localhost", "host.docker.internal"]
+```
+
+`MCP_HOST=0.0.0.0` makes the bot's MCP server listen on every interface so the Weftline container can reach it. **This exposes port 8004 to every network interface on the machine.** The bearer token and Host allowlist are the only protection. Do this only on a machine you trust, and never expose it to an untrusted network.
+
+The trailing slash in `ROSETTA_MCP_URL` matters. The development Compose file sets:
+
+```text
+ROSETTA_MCP_URL=http://host.docker.internal:8004/mcp/
+```
+
+Do not change it to `/mcp` without the slash.
+
+Keep `WEFTLINE_TOKEN`, `MCP_BEARER_TOKEN`, and `GOLALINK_PASSWORD` identical between the host `.env` and the Compose services. The Compose file reads the same `.env`.
+
+## Run the bot
+
+```bash
+uv sync
+uv run python -m rosetta
+```
+
+The bot loads `.env` from the current directory. Exported variables take precedence. It exits with status 2 when a required value is missing or invalid, and prints the variable names without their values.
+
+Open `/settings` in a test server, enable the bot, and add a text channel. The bot ignores mentions until the channel is allowed.
+
+## Tests and checks
+
+```bash
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+```
+
+Run a focused test file or directory while working:
+
+```bash
+uv run pytest -q tests/settings
+```
+
+Pre-commit applies fixes and therefore changes files:
+
+```bash
+uv run pre-commit run --all-files
+```
+
+Build the documentation with the same strict settings as CI, into a temporary directory so the tracked tree is untouched:
+
+```bash
+uv sync --group docs
+uv run mkdocs build --strict --site-dir /tmp/rosetta-docs
+```
+
+## MyGO locally
+
+Install FFmpeg and ffprobe, then prepare the scene library:
+
+```bash
+bash scripts/mygo-ave-preprocess.sh
+```
+
+The script writes to `mygo-ave-video/`, which is the default `MYGO_DIR`. See [MyGO videos](mygo-videos.md). The bot starts without the library; MyGO requests return `unavailable` until it exists.
+
+## Stop and reset
 
 ```bash
 docker compose -f docker-compose.dev.yaml down
 ```
 
-## Install Dependencies
+The development volumes `weftline-dev-data` and the two `golalink-dev-tools-*` volumes stay. Add `-v` to remove them and start with an empty Weftline database:
 
 ```bash
-uv sync
+docker compose -f docker-compose.dev.yaml down -v
 ```
 
-## Environment Variables
+## Next
 
-Copy the example file and set the required values. Rosetta loads `.env` from the current working directory, and exported variables take precedence:
-
-```bash
-cp .env.example .env
-# Edit .env with your bot token, client ID, and optional integrations.
-```
-
-## Run the Bot
-
-```bash
-uv run python -m rosetta
-```
-
-## Project Structure
-
-```
-rosetta/
-├── __main__.py          # Bot entry point
-├── commands/
-│   ├── basics.py        # /ping, /version, !guilds
-│   ├── llm.py           # /llm chat, /llm list, /llm image
-│   ├── music.py         # /play, /search, /skip, /shuffle, etc.
-│   └── mygo.py          # /mygo GIF generation
-└── utils/
-    ├── cog.py           # Base cog class with logging
-    ├── config.py        # Pydantic settings (env vars)
-    ├── embeds.py        # Discord embed templates
-    ├── log.py           # Structured logging setup
-    ├── player.py        # Custom lava_lyra player with queue
-    └── views/           # Interactive Discord UI views
-        ├── Guilds.py
-        ├── Image.py
-        ├── LLM.py
-        ├── NowPlaying.py
-        └── Search.py
-```
-
-## Code Quality
-
-The project uses [Ruff](https://docs.astral.sh/ruff/) for linting and formatting:
-
-```bash
-# Lint
-uv run ruff check .
-
-# Format
-uv run ruff format .
-```
-
-[pre-commit](https://pre-commit.com/) is available for git hooks:
-
-```bash
-uv run pre-commit install
-```
+- [Docker Compose production](docker-compose.md)
+- [Configuration](../guide/configuration.md)
+- [Troubleshooting](../troubleshooting.md)
