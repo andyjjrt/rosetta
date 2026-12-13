@@ -2,8 +2,8 @@ __pycache__/
 .env
 .playwright-mcp/
 nanobot.config.json
-music/
-mygo-ave-video/
+/music/
+/mygo-ave-video/
 .data/
 config.ini
 *.egg-info/
@@ -40,3 +40,6 @@ dist-ssr
 .omo/
 
 config.ini
+
+# MkDocs output
+/site/
