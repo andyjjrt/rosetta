@@ -1,26 +1,69 @@
+# Runs the backing services on this machine. The bot itself runs on the host:
+#
+#   docker compose -f docker-compose.dev.yaml up -d
+#   uv run python -m rosetta
+#
+# 18787 avoids Weftline's own development stack on 8787 and 8000-8003.
+x-golalink: &golalink
+  image: ghcr.io/golalink-devs/golalink:1.1.2
+  restart: unless-stopped
+  init: true
+  environment:
+    GOLALINK_PASSWORD: ${GOLALINK_PASSWORD:?set GOLALINK_PASSWORD}
+    GOLALINK_LOG_DIRECTORY: ""
+  command: ["-config", "/etc/golalink/config.yaml"]
+  stop_grace_period: 20s
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  healthcheck:
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/2333 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *' 200 '* ]]"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+    start_period: 30s
+
 services:
-  lavalink:
-    image: ghcr.io/lavalink-devs/lavalink:4.2.2-alpine
-    restart: unless-stopped
-    environment:
-      _JAVA_OPTIONS: "-Xmx6G -Djava.net.preferIPv4Stack=true"
-    volumes:
-      - ./application.yml:/opt/Lavalink/application.yml
+  golalink:
+    <<: *golalink
     ports:
-      - "2333:2333"
-
-  lavalink-1:
-    image: ghcr.io/lavalink-devs/lavalink:4.2.2-alpine
-    restart: unless-stopped
-    environment:
-      _JAVA_OPTIONS: "-Xmx6G -Djava.net.preferIPv4Stack=true"
+      - "127.0.0.1:2333:2333"
     volumes:
-      - ./application.yml:/opt/Lavalink/application.yml
-    ports:
-      - "2334:2333"
+      - ./golalink:/etc/golalink:ro
+      - golalink-dev-tools-1:/app/.tools
 
-networks:
-  default:
-    driver: bridge
-    driver_opts:
-      com.docker.network.driver.mtu: "1280"
+  golalink-2:
+    <<: *golalink
+    ports:
+      - "127.0.0.1:2334:2333"
+    volumes:
+      - ./golalink:/etc/golalink:ro
+      - golalink-dev-tools-2:/app/.tools
+
+  weftline:
+    image: ghcr.io/lumewarp/weftline:0.1.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18787:8787"
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:?set LLM_BASE_URL}
+      LLM_API_KEY: ${LLM_API_KEY:?set LLM_API_KEY}
+      LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:?set LLM_DEFAULT_MODEL}
+      WEFTLINE_TOKEN: ${WEFTLINE_TOKEN:?set WEFTLINE_TOKEN}
+      MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN:?set MCP_BEARER_TOKEN}
+      # The bot runs on the host and serves MCP there.
+      ROSETTA_MCP_URL: http://host.docker.internal:8004/mcp/
+    volumes:
+      - ./weftline:/etc/weftline:ro
+      - weftline-dev-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  golalink-dev-tools-1:
+  golalink-dev-tools-2:
+  weftline-dev-data:

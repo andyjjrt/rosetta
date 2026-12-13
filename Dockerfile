@@ -1,21 +1,22 @@
 FROM python:3.12.11-alpine3.21
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-COPY rosetta /app/rosetta
-COPY .python-version uv.lock pyproject.toml /app/
-
 ARG ROSETTA_VERSION
 ENV ROSETTA_VERSION=$ROSETTA_VERSION
 
 WORKDIR /app
 
-RUN apk update && apk add ffmpeg
-RUN uv sync --frozen  --no-dev
-# RUN uv add -U yt-dlp
+# ffmpeg renders MyGO GIFs; git is needed for the weftline-plugin git dependency.
+RUN apk add --no-cache ffmpeg git
 
-VOLUME [ "/app/music" ]
+# Dependencies are installed before the source is copied, so editing the bot
+# does not download them again.
+COPY .python-version pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+
+COPY rosetta ./rosetta
+RUN uv sync --frozen --no-dev
+
 VOLUME [ "/app/mygo-ave-video" ]
-
-ENV LANGFUSE_TRACING_ENVIRONMENT=production
 
 CMD ["/app/.venv/bin/python", "-m", "rosetta"]

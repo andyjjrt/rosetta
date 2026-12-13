@@ -1,0 +1,7 @@
+# The password comes from GOLALINK_PASSWORD; it is never written to this file.
+searchResults: 10
+maxPlaylistTracks: 500
+logLevel: info
+logFormat: text
+logColor: never
+logDirectory: ""

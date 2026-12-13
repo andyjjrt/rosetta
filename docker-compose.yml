@@ -2,40 +2,66 @@ services:
   rosetta:
     image: ghcr.io/andyjjrt/rosetta:latest
     restart: unless-stopped
-    depends_on:
-      lavalink:
-        condition: service_started
     environment:
-      BOT_TOKEN: ${BOT_TOKEN}
-      BOT_CLIENT_ID: ${BOT_CLIENT_ID}
+      BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN}
       BOT_DEBUG: ${BOT_DEBUG:-false}
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:-}
-      LLM_IMAGE_API_KEY: ${LLM_IMAGE_API_KEY:-}
-      LLM_IMAGE_MODEL: ${LLM_IMAGE_MODEL:-dall-e-3}
-      LAVALINK_HOST: lavalink
-      LAVALINK_PORT: 2333
-      LAVALINK_PASSWORD: ${LAVALINK_PASSWORD:-youshallnotpass}
-      LAVALINK_LOCAL_NODE_COUNT: 1
-      MCP_ENABLED: ${MCP_ENABLED:-false}
-      MCP_HOST: ${MCP_HOST:-0.0.0.0}
-      MCP_PORT: ${MCP_PORT:-8000}
-      MCP_PATH: ${MCP_PATH:-/mcp}
-      MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN:-}
-      MCP_ALLOWED_HOSTS: '${MCP_ALLOWED_HOSTS:-["127.0.0.1","localhost","rosetta"]}'
-    expose:
-      - "${MCP_PORT:-8000}"
+      WEFTLINE_URL: ws://weftline:8787/plugin/v1
+      WEFTLINE_TOKEN: ${WEFTLINE_TOKEN:?set WEFTLINE_TOKEN}
+      WEFTLINE_AGENT: discord-bot
+      GOLALINK_URLS: '["http://golalink:2333"]'
+      GOLALINK_PASSWORD: ${GOLALINK_PASSWORD:?set GOLALINK_PASSWORD}
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: "8004"
+      MCP_PATH: /mcp
+      MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN:?set MCP_BEARER_TOKEN}
+      MCP_ALLOWED_HOSTS: '["rosetta"]'
+      MUSIC_VOLUME: ${MUSIC_VOLUME:-20}
+      MYGO_DIR: /app/mygo-ave-video
+      DATA_DIR: /app/.data/rosetta
     volumes:
-      - ./music:/app/music
-      - ./mygo-ave-video:/app/mygo-ave-video
+      - ./.data:/app/.data
+      - ./mygo-ave-video:/app/mygo-ave-video:ro
 
-  lavalink:
-    image: ghcr.io/lavalink-devs/lavalink:4.2.2-alpine
+  weftline:
+    image: ghcr.io/lumewarp/weftline:0.1.0
     restart: unless-stopped
     environment:
-      LAVALINK_SERVER_PASSWORD: ${LAVALINK_PASSWORD:-youshallnotpass}
-    expose:
-      - "2333"
+      LLM_BASE_URL: ${LLM_BASE_URL:?set LLM_BASE_URL}
+      LLM_API_KEY: ${LLM_API_KEY:?set LLM_API_KEY}
+      LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:?set LLM_DEFAULT_MODEL}
+      WEFTLINE_TOKEN: ${WEFTLINE_TOKEN:?set WEFTLINE_TOKEN}
+      MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN:?set MCP_BEARER_TOKEN}
     volumes:
-      - ./application.yml:/opt/Lavalink/application.yml:ro
+      - ./weftline:/etc/weftline:ro
+      - weftline-data:/data
+
+  golalink:
+    image: ghcr.io/golalink-devs/golalink:1.1.2
+    restart: unless-stopped
+    init: true
+    environment:
+      GOLALINK_PASSWORD: ${GOLALINK_PASSWORD:?set GOLALINK_PASSWORD}
+      GOLALINK_LOG_DIRECTORY: ""
+    command: ["-config", "/etc/golalink/config.yaml"]
+    volumes:
+      - ./golalink:/etc/golalink:ro
+      - golalink-tools:/app/.tools
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      # The image has neither curl nor wget. Bash's /dev/tcp speaks HTTP itself.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/2333 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *' 200 '* ]]"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  weftline-data:
+  golalink-tools:

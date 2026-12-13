@@ -1,10 +1,15 @@
 __pycache__/
 .github/
+.omh/
+.omo/
+.pytest_cache/
 .ruff_cache/
 .venv/
+.git/
 
-music/
-mygo-ave-video/
+.env
+.data/
 
-config.example.ini
-config.ini
+/music/
+/mygo-ave-video/
+/site/

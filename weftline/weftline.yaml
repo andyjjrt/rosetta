@@ -1,0 +1,72 @@
+server:
+  listen: 0.0.0.0:8787
+  database: /data/weftline.sqlite
+
+models:
+  main:
+    base_url: ${LLM_BASE_URL}
+    api_key: ${LLM_API_KEY}
+    model: ${LLM_DEFAULT_MODEL}
+
+plugins:
+  discord:
+    token: ${WEFTLINE_TOKEN}
+    allow: [trigger, subscribe]
+    agents: [discord-bot]
+
+tools:
+  rosetta:
+    # The trailing slash matters: the MCP endpoint is a subtree.
+    url: ${ROSETTA_MCP_URL:-http://rosetta:8004/mcp/}
+    token: ${MCP_BEARER_TOKEN}
+
+agents:
+  discord-bot:
+    model: main
+    prompt: prompts/discord-bot.md
+    tools:
+      rosetta.music_search:
+        replay: safe
+      rosetta.music_play:
+        replay: unsafe
+        timeout: 90s
+        bind:
+          user_id: discord.user_id
+          voice_channel_id: discord.voice_channel_id
+      rosetta.music_skip:
+        replay: unsafe
+        bind:
+          user_id: discord.user_id
+          voice_channel_id: discord.voice_channel_id
+      rosetta.music_stop:
+        replay: unsafe
+        bind:
+          user_id: discord.user_id
+          voice_channel_id: discord.voice_channel_id
+      rosetta.music_shuffle:
+        replay: unsafe
+        bind:
+          user_id: discord.user_id
+          voice_channel_id: discord.voice_channel_id
+      rosetta.music_set_loop:
+        replay: unsafe
+        bind:
+          user_id: discord.user_id
+          voice_channel_id: discord.voice_channel_id
+      rosetta.music_queue:
+        replay: safe
+        bind:
+          guild_id: discord.guild_id
+      rosetta.mygo_search:
+        replay: safe
+      rosetta.mygo_send:
+        replay: unsafe
+        timeout: 120s
+        bind:
+          guild_id: discord.guild_id
+          channel_id: discord.channel_id
+          message_id: discord.message_id
+
+limits:
+  llm:
+    concurrency: 3
