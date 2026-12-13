@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
 from pathlib import Path
@@ -996,3 +997,43 @@ async def test_unexpected_connection_error_is_fatal(
         await runs.aclose()
 
     assert fatal_calls == [error]
+
+
+async def test_unexpected_start_error_forgets_the_pending_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = PendingStore(tmp_path / "pending.json")
+    runs = _make_client("ws://127.0.0.1:1/plugin/v1", store)
+
+    async def broken(**_kwargs: Any) -> None:
+        raise RuntimeError("client bug")
+
+    monkeypatch.setattr(runs._client, "wait_ready", broken)
+    with pytest.raises(RuntimeError):
+        await runs.run(_make_request(1401))
+
+    assert await store.all() == []
+    assert runs._current_process_messages == set()
+
+
+async def test_failed_recovery_is_tried_again_after_a_reconnect(
+    tmp_path: Path,
+) -> None:
+    store = PendingStore(tmp_path / "pending.json")
+    await store.add(PendingRun(1501, 1, 2, None, time.time()))
+    attempts = 0
+
+    async def on_recovered(_record: PendingRun, handle: RunHandle) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("Discord is not ready")
+        await handle.finish()
+
+    runs = _make_client("ws://127.0.0.1:1/x", store, on_recovered=on_recovered)
+    for _ in range(2):
+        await runs._recover()
+        await asyncio.gather(*runs._recovered_tasks)
+
+    assert attempts == 2
+    assert await store.all() == []

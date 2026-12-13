@@ -21,6 +21,8 @@ class RosettaPlayer(lava_lyra.Player):
         "_on_voice_move",
         "_on_track_start",
         "_on_track_end",
+        "_on_voice_lost",
+        "voice_lost",
     )
 
     def __init__(
@@ -35,6 +37,9 @@ class RosettaPlayer(lava_lyra.Player):
         self._on_voice_move: Callable[[Any], None] | None = None
         self._on_track_start: Callable[[str | None], None] | None = None
         self._on_track_end: Callable[[str | None, str], None] | None = None
+        self._on_voice_lost: Callable[[], None] | None = None
+        # The node has no voice connection. BotConnectEvent clears it.
+        self.voice_lost = False
 
     def bind_session(
         self,
@@ -43,11 +48,13 @@ class RosettaPlayer(lava_lyra.Player):
         on_voice_move: Callable[[Any], None] | None = None,
         on_track_start: Callable[[str | None], None] | None = None,
         on_track_end: Callable[[str | None, str], None] | None = None,
+        on_voice_lost: Callable[[], None] | None = None,
     ) -> None:
         self._on_voice_disconnect = on_voice_disconnect
         self._on_voice_move = on_voice_move
         self._on_track_start = on_track_start
         self._on_track_end = on_track_end
+        self._on_voice_lost = on_voice_lost
 
     @property
     def safe_position(self) -> int:
@@ -59,6 +66,8 @@ class RosettaPlayer(lava_lyra.Player):
 
     async def _dispatch_event(self, data: dict[str, Any]) -> None:
         event_type = data.get("type")
+        if event_type == "BotConnectEvent":
+            self.voice_lost = False
         if not isinstance(event_type, str) or not hasattr(lyra_events, event_type):
             logger.debug(
                 "Ignoring unknown node event type %r for guild %s",
@@ -72,7 +81,11 @@ class RosettaPlayer(lava_lyra.Player):
 
         await super()._dispatch_event(data)
 
-        if event_type == "TrackStartEvent":
+        if event_type == "WebSocketClosedEvent":
+            self.voice_lost = True
+            if self._on_voice_lost is not None:
+                self._on_voice_lost()
+        elif event_type == "TrackStartEvent":
             if self._on_track_start is not None:
                 self._on_track_start(encoded)
         elif event_type == "TrackEndEvent":

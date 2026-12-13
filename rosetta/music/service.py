@@ -123,6 +123,7 @@ class MusicService:
         recovery_timeout: float = 60.0,
         recovery_poll_interval: float = 0.05,
         recovery_retry_base: float = 1.0,
+        voice_grace: float = 10.0,
         node_manager: NodeManager | None = None,
         player_cls: type[RosettaPlayer] = RosettaPlayer,
     ) -> None:
@@ -132,6 +133,7 @@ class MusicService:
         self._recovery_timeout = recovery_timeout
         self._recovery_poll_interval = recovery_poll_interval
         self._recovery_retry_base = recovery_retry_base
+        self._voice_grace = voice_grace
         self._nodes = node_manager or NodeManager(bot, settings)
         self._player_cls = player_cls
 
@@ -425,6 +427,9 @@ class MusicService:
                     ),
                     on_track_end=partial(
                         self._schedule_track_end, target.guild.id, player
+                    ),
+                    on_voice_lost=partial(
+                        self._schedule_voice_lost, target.guild.id, player
                     ),
                 )
                 self._sessions[target.guild.id] = session
@@ -775,6 +780,25 @@ class MusicService:
             )
             await self._drop_session_unlocked(session)
 
+    def _schedule_voice_lost(self, guild_id: int, player: RosettaPlayer) -> None:
+        if not self._closed:
+            self._spawn_bg_task(
+                self._handle_voice_lost(guild_id, player),
+                name=f"rosetta-voice-lost-{guild_id}",
+            )
+
+    async def _handle_voice_lost(self, guild_id: int, player: RosettaPlayer) -> None:
+        # A region change also closes the connection, and a new one follows.
+        await asyncio.sleep(self._voice_grace)
+        async with self._guild_lock(guild_id):
+            session = self._sessions.get(guild_id)
+            if session is None or session.player is not player or not player.voice_lost:
+                return
+            logger.warning(
+                "Voice connection did not come back in guild %s; leaving", guild_id
+            )
+            await self._drop_session_unlocked(session)
+
     def _handle_voice_move(
         self, guild_id: int, player: RosettaPlayer, new_channel: Any
     ) -> None:
@@ -902,21 +926,18 @@ class MusicService:
             logger.info("Removed from guild %s; dropping music session", guild.id)
             await self._drop_session_unlocked(session)
 
-    async def _on_track_exception(self, player: Any, track: Any, error: Any) -> None:
+    async def _on_track_exception(self, player: Any, _track: Any, _error: Any) -> None:
         guild = getattr(player, "guild", None)
         logger.warning(
-            "Track exception in guild %s (%s): %s",
+            "A track failed in guild %s; the Golalink log has the reason",
             getattr(guild, "id", "unknown"),
-            getattr(track, "title", "unknown"),
-            error,
         )
 
-    async def _on_track_stuck(self, player: Any, track: Any, threshold: Any) -> None:
+    async def _on_track_stuck(self, player: Any, _track: Any, threshold: Any) -> None:
         guild = getattr(player, "guild", None)
         logger.warning(
-            "Track stuck in guild %s (%s) for %sms",
+            "A track got stuck in guild %s for %sms",
             getattr(guild, "id", "unknown"),
-            getattr(track, "title", "unknown"),
             threshold,
         )
 

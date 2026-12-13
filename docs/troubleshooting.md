@@ -15,7 +15,7 @@ Check these in order.
 
 ### The channel is not allowed
 
-Run `/settings` in the server, enable the bot, and add the text channel. **Nothing answers until a channel is allowed.** For a thread, add the parent channel; threads follow their parent.
+Run `/settings` in the server, enable the bot, and add the channel. **Nothing answers until a channel is allowed.** For a thread or a forum post, add the parent channel; they follow their parent.
 
 The policy file lives at `DATA_DIR/guild-policies.json` (`.data/rosetta/guild-policies.json` in Compose). If it cannot be read, the bot denies every message and logs the reason. Restore a backup or delete the file to start over; deleting it leaves every server disabled until an administrator runs `/settings` again.
 

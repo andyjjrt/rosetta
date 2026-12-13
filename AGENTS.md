@@ -79,6 +79,6 @@ Each step has its own time limit; together they stay under 8 seconds, because Do
 - The Weftline `0.1.0` image is `linux/amd64` only. Do not assume it starts on an arm64 host.
 - MyGO calls FFmpeg with an argument array, never a shell. Missing `data.json` or videos is not a startup failure; tools return `unavailable`. Renders are capped at 300 frames, two at a time, with a 45 second renderer timeout and a 90 second service budget.
 - The guild policy store fails closed, never overwrites a file it cannot read or parse, writes atomically, and does file work in a worker thread. `allows()` must never raise.
-- User text is untrusted. Quoted messages are data, not instructions; quote delimiters are escaped. Every outbound Discord edit or send uses `AllowedMentions.none()`. Do not log user text, provider errors, or secrets.
+- User text is untrusted. Quoted messages are data, not instructions; quote delimiters are escaped. Every outbound Discord edit or send uses `AllowedMentions.none()`. Do not log user text, track titles, or secrets, and never show provider errors in Discord. The error code and message of a failed Weftline run are logged, because operators need them.
 - Music has one player per guild. Validate the target (user in the requested voice channel, bot permissions, node availability, channel conflict) before any side effect. There is no volume normalization.
 - Async tests use `@pytest.mark.anyio` on the asyncio backend. Do not add real sleeps over 0.2 seconds; inject intervals, timeouts, and retry delays.

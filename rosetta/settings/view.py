@@ -14,6 +14,13 @@ logger = logging.getLogger(__name__)
 
 BATCH_LIMIT: Final = 25
 TIMEOUT_SECONDS: Final = 300
+# Forum and media posts are threads, so their parent has to be selectable.
+CHANNEL_TYPES: Final = (
+    discord.ChannelType.text,
+    discord.ChannelType.news,
+    discord.ChannelType.forum,
+    discord.ChannelType.media,
+)
 # Keeps the whole message under Discord's 2000 characters.
 _CHANNEL_LIST_LIMIT: Final = 1500
 SETTINGS_UNAVAILABLE_MESSAGE: Final = "Settings are unavailable. Try again later."
@@ -85,7 +92,7 @@ class SettingsView(discord.ui.View):
         if self._policy.enabled and not self._policy.channel_ids:
             text += (
                 "\nThe assistant is enabled, but mentions will not be handled "
-                "until at least one text channel is allowed."
+                "until at least one channel is allowed."
             )
         return text
 
@@ -112,7 +119,7 @@ class SettingsView(discord.ui.View):
     ) -> None:
         if not await self._ensure_callback_allowed(interaction):
             return
-        channel_ids = self._text_channel_ids(channels)
+        channel_ids = self._allowed_channel_ids(channels)
 
         async def add_all() -> None:
             for channel_id in channel_ids:
@@ -127,7 +134,7 @@ class SettingsView(discord.ui.View):
     ) -> None:
         if not await self._ensure_callback_allowed(interaction):
             return
-        channel_ids = self._text_channel_ids(channels)
+        channel_ids = self._allowed_channel_ids(channels)
 
         async def remove_all() -> None:
             for channel_id in channel_ids:
@@ -179,8 +186,8 @@ class SettingsView(discord.ui.View):
 
         add_select = discord.ui.ChannelSelect(
             custom_id="settings_add_channels",
-            channel_types=[discord.ChannelType.text],
-            placeholder="Add text channels allowed to mention the assistant",
+            channel_types=list(CHANNEL_TYPES),
+            placeholder="Add channels allowed to mention the assistant",
             min_values=1,
             max_values=BATCH_LIMIT,
         )
@@ -193,8 +200,8 @@ class SettingsView(discord.ui.View):
 
         remove_select = discord.ui.ChannelSelect(
             custom_id="settings_remove_channels",
-            channel_types=[discord.ChannelType.text],
-            placeholder="Remove text channels from the assistant's mentions",
+            channel_types=list(CHANNEL_TYPES),
+            placeholder="Remove channels from the assistant's mentions",
             min_values=1,
             max_values=BATCH_LIMIT,
         )
@@ -261,11 +268,11 @@ class SettingsView(discord.ui.View):
         )
         return f"`#{safe_name}` (`{channel_id}`)"
 
-    def _text_channel_ids(self, channels: Iterable[SettingsChannel]) -> tuple[int, ...]:
+    def _allowed_channel_ids(
+        self, channels: Iterable[SettingsChannel]
+    ) -> tuple[int, ...]:
         return tuple(
-            channel.id
-            for channel in channels
-            if channel.type is discord.ChannelType.text
+            channel.id for channel in channels if channel.type in CHANNEL_TYPES
         )
 
 

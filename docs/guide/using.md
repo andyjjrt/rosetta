@@ -86,8 +86,8 @@ See [MyGO videos](../deployment/mygo-videos.md) for the library setup.
 The view can:
 
 - Enable or disable the bot for the server.
-- Add text channels in batches of up to 25.
-- Remove text channels in batches of up to 25.
+- Add text, announcement, forum and media channels in batches of up to 25.
+- Remove channels in batches of up to 25.
 
 Threads follow their parent channel. Adding a thread itself has no effect; add the parent channel.
 

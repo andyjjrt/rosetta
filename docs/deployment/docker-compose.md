@@ -66,7 +66,7 @@ docker compose up -d
 docker compose logs -f rosetta
 ```
 
-Wait for the bot to log that it is ready. Then, in each server, run `/settings`, enable the bot, and add at least one text channel. **The bot answers nothing until a channel is allowed.**
+Wait for the bot to log that it is ready. Then, in each server, run `/settings`, enable the bot, and add at least one channel. **The bot answers nothing until a channel is allowed.**
 
 Weftline and Golalink may take longer to start than the bot. The bot retries both in the background, so a later start is fine.
 

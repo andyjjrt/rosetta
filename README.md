@@ -21,7 +21,7 @@ Rosetta bot  --WebSocket-->  Weftline core  -->  LLM
 - Plays music on request: search or URL, playlists, queue, skip, stop, shuffle, and loop modes. The bot joins the voice channel the requester is in.
 - Searches prepared MyGO!!!!! scenes by subtitle and posts the scene as a GIF at 240, 360, or 720 pixels high.
 - Keeps one answer at a time per person and channel. Threads use their parent channel's allowlist.
-- Has exactly one slash command, `/settings`, for server administrators. **Nothing answers until an administrator enables the bot and allows at least one text channel.**
+- Has exactly one slash command, `/settings`, for server administrators. **Nothing answers until an administrator enables the bot and allows at least one channel.**
 
 ## Quick start
 
@@ -44,7 +44,7 @@ You need Docker with Compose, a Discord application, and an OpenAI-compatible LL
    ```
 
 4. Invite the bot with the `bot` and `applications.commands` scopes and the permissions listed in the getting started guide.
-5. In each server, run `/settings`, enable the bot, and add the text channels where it may answer.
+5. In each server, run `/settings`, enable the bot, and add the channels where it may answer.
 6. Mention the bot, or reply to one of its messages.
 
 No ports are published by the production Compose file. Weftline, the bot's MCP server, and Golalink talk only on the Compose network.

@@ -84,9 +84,9 @@ async def test_golalink_connection_search_and_player_rest() -> None:
     node: lava_lyra.Node | None = None
     identifier = f"golalink-int-{port}"
     try:
-        # Wait for Golalink HTTP server to respond 200 on /healthz.
+        # A new container downloads yt-dlp before it listens, which can take a while.
         async with httpx.AsyncClient() as http:
-            for _ in range(100):
+            for _ in range(600):
                 try:
                     resp = await http.get(
                         f"http://127.0.0.1:{port}/healthz", timeout=0.5

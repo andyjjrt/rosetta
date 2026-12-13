@@ -13,7 +13,11 @@ from rosetta.settings.policy import (
     GuildPolicyLoadError,
     GuildPolicyStore,
 )
-from rosetta.settings.view import SETTINGS_UNAVAILABLE_MESSAGE, SettingsView
+from rosetta.settings.view import (
+    CHANNEL_TYPES,
+    SETTINGS_UNAVAILABLE_MESSAGE,
+    SettingsView,
+)
 from tests.settings.support import (
     FakeChannel,
     FakeGuild,
@@ -76,7 +80,7 @@ async def test_view_has_a_300_second_timeout_and_batch_text_selects() -> None:
         "settings_remove_channels",
     }
     assert all(select.max_values == 25 for select in selects)
-    assert all(select.channel_types == [discord.ChannelType.text] for select in selects)
+    assert all(select.channel_types == list(CHANNEL_TYPES) for select in selects)
 
     buttons = {
         item.custom_id: item
@@ -410,3 +414,20 @@ async def test_long_channel_list_stays_under_the_discord_limit() -> None:
 
     assert len(text) <= 2000
     assert " more" in text
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        discord.ChannelType.news,
+        discord.ChannelType.forum,
+        discord.ChannelType.media,
+    ],
+)
+async def test_parents_of_threads_can_be_allowed(
+    kind: discord.ChannelType,
+) -> None:
+    channel = FakeChannel(id=70, name="posts", type=kind)
+    view = make_view(RecordingStore(), FakeGuild(id=10, channels={70: channel}))
+
+    assert view._allowed_channel_ids([channel]) == (70,)

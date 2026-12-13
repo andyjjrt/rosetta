@@ -115,3 +115,50 @@ async def test_silent_track_on_repeat_stops_after_five_tries() -> None:
     assert 10 not in service._sessions
     assert len(player.played_tracks) == 5
     await service.aclose()
+
+
+def _voice_closed() -> dict[str, Any]:
+    return {
+        "type": "WebSocketClosedEvent",
+        "guildId": "10",
+        "code": 4006,
+        "reason": "session no longer valid",
+        "byRemote": True,
+    }
+
+
+async def test_lost_voice_connection_ends_the_session() -> None:
+    service, player, _, _ = await _playing(2)
+    service._voice_grace = 0.02
+
+    await player._dispatch_event(_voice_closed())
+
+    await _until(lambda: 10 not in service._sessions)
+    assert player.destroyed_count == 1
+    await service.aclose()
+
+
+async def test_voice_connection_that_returns_keeps_the_session() -> None:
+    service, player, _, _ = await _playing(2)
+    service._voice_grace = 0.02
+
+    await player._dispatch_event(_voice_closed())
+    await player._dispatch_event({"type": "BotConnectEvent", "guildId": "10"})
+    await asyncio.sleep(0.06)
+
+    assert 10 in service._sessions
+    await service.aclose()
+
+
+async def test_track_errors_do_not_log_the_title(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    service, player, _, _ = await _playing(1)
+    track = _FakeTrack("enc", "PRIVATE TITLE")
+
+    await service._on_track_exception(player, track, "PRIVATE TITLE failed")
+    await service._on_track_stuck(player, track, 10_000)
+
+    assert len(caplog.records) >= 2
+    assert "PRIVATE" not in caplog.text
+    await service.aclose()

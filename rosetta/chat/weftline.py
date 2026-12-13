@@ -610,6 +610,10 @@ class WeftlineRuns:
                 record.message_id,
                 record.run_id,
             )
+            # The record is still there: try again after the next reconnect.
+            self._detach(record.run_id, handle._state)
+            self._recovered_messages.discard(record.message_id)
+            self._current_process_messages.discard(record.message_id)
 
     async def _catch_up(self, run_id: str, state: _RunState) -> None:
         if state.is_terminal:
@@ -634,6 +638,41 @@ class WeftlineRuns:
         view_dict = view if isinstance(view, dict) else {}
         if state.resolve_from_run_get(view_dict):
             self._live_runs.pop(run_id, None)
+
+    async def _request_start(self, params: dict[str, Any]) -> tuple[str, bool]:
+        """Send run.start, once more if the outcome is unknown.
+
+        Returns the run ID and whether the second attempt found the first one's run.
+        """
+        last_error: Exception | None = None
+        for attempt in range(2):
+            try:
+                await self._client.wait_ready(timeout=self._connect_timeout)
+                reply = await self._client.request(
+                    "run.start",
+                    params,
+                    timeout=self._request_timeout,
+                )
+            except WeftlineError as exc:
+                if exc.code == "busy":
+                    raise Busy from exc
+                logger.warning("Weftline refused run.start: code=%s", exc.code)
+                raise Unavailable(exc.code) from exc
+            except (ConnectionLost, TimeoutError) as exc:
+                last_error = exc
+                if self._closing or self._fatal is not None:
+                    break
+                continue
+
+            reply = reply if isinstance(reply, dict) else {}
+            duplicate = bool(reply.get("duplicate"))
+            if duplicate and attempt == 0:
+                raise AlreadyHandled
+            run_id = reply.get("run_id")
+            if not isinstance(run_id, str) or not run_id:
+                raise Unavailable("Weftline core returned an invalid run_id")
+            return run_id, duplicate
+        raise Unavailable("Weftline core did not confirm the run") from last_error
 
     async def run(self, request: RunRequest) -> RunHandle:
         """Start a run and return a handle streaming its events."""
@@ -666,57 +705,15 @@ class WeftlineRuns:
             "when_busy": "reject",
         }
 
-        last_error: Exception | None = None
-        reply: dict[str, Any] | None = None
-        duplicate_on_retry = False
-
-        for attempt in range(2):
-            try:
-                await self._client.wait_ready(timeout=self._connect_timeout)
-                raw_reply = await self._client.request(
-                    "run.start",
-                    params,
-                    timeout=self._request_timeout,
-                )
-                reply = raw_reply if isinstance(raw_reply, dict) else {}
-                is_duplicate = bool(reply.get("duplicate"))
-                if is_duplicate and attempt == 0:
-                    if added_record:
-                        self._current_process_messages.discard(request.message_id)
-                        await self._pending.remove(request.message_id)
-                    raise AlreadyHandled
-                duplicate_on_retry = is_duplicate
-                break
-            except WeftlineError as exc:
-                if added_record:
-                    self._current_process_messages.discard(request.message_id)
-                    await self._pending.remove(request.message_id)
-                if exc.code == "busy":
-                    raise Busy from exc
-                logger.warning("Weftline refused run.start: code=%s", exc.code)
-                raise Unavailable(exc.code) from exc
-            except (ConnectionLost, TimeoutError) as exc:
-                last_error = exc
-                if self._closing or self._fatal is not None:
-                    break
-
-        if reply is None:
-            # Outcome is still unknown after the retry. Remove the id-less pending
-            # record because the caller will now report an error to Discord (it has
-            # no RunHandle to call finish()), and without a run_id recovery cannot
-            # query core anyway. The record only remains on disk if the process
-            # crashes mid-run.start before run() returns or raises.
+        try:
+            run_id, duplicate_on_retry = await self._request_start(params)
+        except Exception:
+            # The caller reports this to Discord and gets no handle to finish, so
+            # the record must go. A cancellation (shutdown) keeps it.
             if added_record:
                 self._current_process_messages.discard(request.message_id)
                 await self._pending.remove(request.message_id)
-            raise Unavailable("Weftline core did not confirm the run") from last_error
-
-        run_id = reply.get("run_id")
-        if not isinstance(run_id, str) or not run_id:
-            if added_record:
-                self._current_process_messages.discard(request.message_id)
-                await self._pending.remove(request.message_id)
-            raise Unavailable("Weftline core returned an invalid run_id")
+            raise
 
         self._current_process_messages.add(request.message_id)
         state = self._attach_run(run_id)
