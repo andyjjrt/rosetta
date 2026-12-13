@@ -11,7 +11,13 @@ from typing import Any
 import discord
 import pytest
 
-from rosetta.chat.cog import BUSY_REPLY, UNAVAILABLE_REPLY, ChatCog
+from rosetta.chat.cog import (
+    BUSY_REPLY,
+    RESET_OWNER_ONLY_REPLY,
+    RESET_REPLY,
+    UNAVAILABLE_REPLY,
+    ChatCog,
+)
 from rosetta.chat.events import Completed, RunEvent, TextPreview
 from rosetta.chat.pending import PendingRun
 from rosetta.chat.render import FAILED_REPLY, PLACEHOLDER
@@ -144,6 +150,9 @@ class _FakeBot:
         self.fetch_results: list[Any] = []
         self.fetch_calls: list[int] = []
 
+    async def is_owner(self, user: Any) -> bool:
+        return user.id == 30
+
     async def wait_until_ready(self) -> None:
         await self.ready.wait()
 
@@ -206,7 +215,14 @@ class _FakeHandle:
 class _FakeRuns:
     def __init__(self, handler: Any = None) -> None:
         self.requests: list[RunRequest] = []
+        self.resets: list[str] = []
+        self.reset_error: Exception | None = None
         self._handler = handler
+
+    async def reset_session(self, session: str) -> None:
+        self.resets.append(session)
+        if self.reset_error is not None:
+            raise self.reset_error
 
     async def run(self, request: RunRequest) -> _FakeHandle:
         self.requests.append(request)
@@ -659,3 +675,69 @@ async def test_on_recovered_uses_cached_channel_and_handles_render_rejected() ->
 
     assert bot.fetch_calls == []
     assert handle.order == ["cancel", "finish"]
+
+
+@pytest.mark.parametrize("word", ["reset", "Reset.", "重置對話", "清除對話！"])
+async def test_reset_word_starts_a_new_conversation(word: str) -> None:
+    runs = _FakeRuns()
+    cog = ChatCog(_FakeBot(), _FakePolicyStore(allowed=True), edit_interval=0.0)  # type: ignore[arg-type]
+    cog.attach(runs)  # type: ignore[arg-type]
+
+    message = _make_message(content=f"<@{BOT_ID}> {word}")
+    await cog.on_message(message)  # type: ignore[arg-type]
+
+    assert runs.resets == ["10:20:30"]
+    assert runs.requests == []
+    assert message.preview is not None
+    assert [text for text, _ in message.preview.edits] == [RESET_REPLY]
+    _assert_no_mentions(message.preview.edits[0][1])
+
+
+async def test_sentence_with_reset_goes_to_the_model() -> None:
+    runs = _FakeRuns()
+    cog = ChatCog(_FakeBot(), _FakePolicyStore(allowed=True), edit_interval=0.0)  # type: ignore[arg-type]
+    cog.attach(runs)  # type: ignore[arg-type]
+
+    await cog.on_message(  # type: ignore[arg-type]
+        _make_message(content=f"<@{BOT_ID}> how do I reset my router?")
+    )
+
+    assert runs.resets == []
+    assert len(runs.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "reply"),
+    [
+        (Busy(), BUSY_REPLY),
+        (Unavailable(), UNAVAILABLE_REPLY),
+        (RuntimeError("bug"), UNAVAILABLE_REPLY),
+    ],
+)
+async def test_failed_reset_is_not_reported_as_done(
+    error: Exception, reply: str
+) -> None:
+    runs = _FakeRuns()
+    runs.reset_error = error
+    cog = ChatCog(_FakeBot(), _FakePolicyStore(allowed=True), edit_interval=0.0)  # type: ignore[arg-type]
+    cog.attach(runs)  # type: ignore[arg-type]
+
+    message = _make_message(content=f"<@{BOT_ID}> reset")
+    await cog.on_message(message)  # type: ignore[arg-type]
+
+    assert message.preview is not None
+    assert [text for text, _ in message.preview.edits] == [reply]
+
+
+async def test_only_the_bot_owner_can_reset() -> None:
+    runs = _FakeRuns()
+    cog = ChatCog(_FakeBot(), _FakePolicyStore(allowed=True), edit_interval=0.0)  # type: ignore[arg-type]
+    cog.attach(runs)  # type: ignore[arg-type]
+
+    message = _make_message(content=f"<@{BOT_ID}> reset", author_id=31)
+    await cog.on_message(message)  # type: ignore[arg-type]
+
+    assert runs.resets == []
+    assert runs.requests == []
+    assert message.preview is not None
+    assert [text for text, _ in message.preview.edits] == [RESET_OWNER_ONLY_REPLY]

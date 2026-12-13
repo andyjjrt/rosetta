@@ -33,6 +33,24 @@ from rosetta.settings.policy import GuildPolicyStore
 logger = logging.getLogger(__name__)
 
 BUSY_REPLY: Final = "Still answering your previous message. Please wait a moment."
+RESET_REPLY: Final = (
+    "Started a new conversation. I no longer remember our earlier messages here."
+)
+RESET_OWNER_ONLY_REPLY: Final = "Only the bot's owner can reset a conversation."
+# The whole message has to be one of these, so ordinary sentences never match.
+RESET_WORDS: Final = frozenset(
+    {
+        "reset",
+        "new chat",
+        "重置",
+        "重設",
+        "重置對話",
+        "重設對話",
+        "清除對話",
+        "清空對話",
+        "新對話",
+    }
+)
 UNAVAILABLE_REPLY: Final = "Not available right now. Please try again later."
 
 
@@ -137,6 +155,12 @@ class ChatCog(commands.Cog):
             await self._safe_edit(preview, UNAVAILABLE_REPLY)
             return
 
+        if parsed.text.casefold().strip(" .!。！") in RESET_WORDS:
+            await self._safe_edit(
+                preview, await self._reset(message.author, parsed.session)
+            )
+            return
+
         request = RunRequest(
             message_id=parsed.message_id,
             channel_id=parsed.channel_id,
@@ -169,6 +193,21 @@ class ChatCog(commands.Cog):
             return
 
         await self._render_and_finish(preview, handle)
+
+    async def _reset(self, author: discord.abc.User, session: str) -> str:
+        assert self._runs is not None
+        try:
+            if not await self._bot.is_owner(author):
+                return RESET_OWNER_ONLY_REPLY
+            await self._runs.reset_session(session)
+        except Busy:
+            return BUSY_REPLY
+        except Unavailable:
+            return UNAVAILABLE_REPLY
+        except Exception:
+            logger.exception("Unexpected error resetting a conversation")
+            return UNAVAILABLE_REPLY
+        return RESET_REPLY
 
     async def _handle_recovered(self, record: PendingRun, handle: RunHandle) -> None:
         await self._bot.wait_until_ready()

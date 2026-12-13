@@ -15,10 +15,10 @@ Rosetta bot  --WebSocket-->  Weftline core  -->  LLM
     +--> ffmpeg --> MyGO scene GIFs
 ```
 
-Weftline runs the agent and talks to the model. The bot exposes music and MyGO actions to Weftline as MCP tools, and uses Golalink for audio. The bot has exactly one slash command: `/settings`, for server administrators.
+Weftline runs the agent and talks to the model. The bot exposes music and MyGO actions to Weftline as MCP tools, and uses Golalink for audio. The bot has exactly one slash command: `/settings`, for the bot's owner.
 
 !!! warning "Allow a channel first"
-    The bot ignores every message until an administrator runs `/settings`, enables it, and adds at least one channel. Threads follow their parent channel.
+    The bot ignores every message until the bot's owner runs `/settings`, enables it, and adds at least one channel. Threads follow their parent channel.
 
 ## Start here
 

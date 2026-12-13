@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from weftline_plugin import FatalError
 
-from rosetta.chat.cog import BUSY_REPLY
+from rosetta.chat.cog import BUSY_REPLY, RESET_REPLY
 from rosetta.chat.pending import PendingStore
 from rosetta.chat.render import FAILED_REPLY, PLACEHOLDER
 from rosetta.chat.weftline import WeftlineRuns
@@ -366,7 +366,7 @@ async def test_wrong_plugin_token_calls_on_fatal(tmp_path: Path) -> None:
         runs = WeftlineRuns(
             env.core.ws_url,
             WRONG_TOKEN,
-            "discord-bot",
+            "rosetta-bot",
             PendingStore(env.tmp_path / "wrong-token-pending.json"),
             noop_recovered,
             fatal,
@@ -396,4 +396,48 @@ async def test_mcp_starting_after_core_becomes_available(tmp_path: Path) -> None
             tools = await wait_for_tools(session)
             assert len(tools) == 9
             assert env.mcp_failures == []
+            assert session.fatal.exceptions == []
+
+
+async def test_reset_makes_the_model_forget_only_that_member(tmp_path: Path) -> None:
+    gate = asyncio.Event()
+    holder: dict[str, FakeLLM] = {}
+
+    async def handler(body: dict[str, Any], _index: int) -> AsyncIterator[Chunk]:
+        if last_user_text(body) == "HOLD":
+            return holder["llm"].held_reply("", "done", gate)
+        return text_reply("ok")
+
+    async with environment(tmp_path, handler) as env:
+        holder["llm"] = env.llm
+        async with bot_session(env) as session:
+
+            async def say(text: str, user_id: int = USER_ID) -> str:
+                message = session.new_message(text, user_id=user_id)
+                await session.handle(message)
+                assert message.preview is not None
+                return message.preview.edits[-1]
+
+            # Nothing was said yet: there is simply nothing to forget.
+            assert await say("reset") == RESET_REPLY
+
+            await say("SECRET_ONE")
+            await say("SECRET_TWO", USER_ID + 1)
+            await say("before reset")
+            assert "SECRET_ONE" in str(env.llm.requests[-1]["messages"])
+
+            assert await say("reset") == RESET_REPLY
+            await say("after reset")
+            sent = str(env.llm.requests[-1]["messages"])
+            assert "SECRET_ONE" not in sent
+            assert "before reset" not in sent
+
+            await say("other member", USER_ID + 1)
+            assert "SECRET_TWO" in str(env.llm.requests[-1]["messages"])
+
+            held = asyncio.create_task(say("HOLD"))
+            await env.llm.wait_for_requests(len(env.llm.requests) + 1, 10)
+            assert await say("reset") == BUSY_REPLY
+            gate.set()
+            await held
             assert session.fatal.exceptions == []

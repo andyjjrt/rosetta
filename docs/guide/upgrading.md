@@ -7,7 +7,7 @@ The new bot is not a drop-in replacement for the old one. The chat agent moved t
 - Chat is mention and reply based. `/llm` and image generation are gone.
 - Conversation history lives in Weftline. Old Nanobot conversations and workspaces are not read.
 - Music and MyGO are requested in plain language. All old slash commands, player buttons, and prefix commands are gone.
-- `/settings` is the only slash command. It is guild-only and administrator-only.
+- `/settings` is the only slash command. It works in servers only, and only for the bot's owner.
 - Kubernetes node discovery is removed. List every audio node in `GOLALINK_URLS`.
 - Volume normalization is removed. `MUSIC_VOLUME` sets the player volume, default 20.
 - MCP is always enabled. The bot serves nine tools to Weftline.

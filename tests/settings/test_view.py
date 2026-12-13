@@ -3,431 +3,258 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import discord
 import pytest
 
-from rosetta.settings.policy import (
-    GuildPolicy,
-    GuildPolicyLoadError,
-    GuildPolicyStore,
-)
+from rosetta.settings.policy import GuildPolicy, GuildPolicyLoadError, GuildPolicyStore
 from rosetta.settings.view import (
     CHANNEL_TYPES,
+    SELECT_LIMIT,
     SETTINGS_UNAVAILABLE_MESSAGE,
     SettingsView,
 )
 from tests.settings.support import (
     FakeChannel,
     FakeGuild,
-    FakeInteraction,
-    FakePermissions,
     FakeUser,
     RecordingStore,
-    admin_interaction,
     guild,
     mentions_none,
-    non_admin_interaction,
+    other_interaction,
+    owner_interaction,
+    view_text,
 )
 
 pytestmark = pytest.mark.anyio
 
 TEXT = discord.ChannelType.text
-USAGE_SENTENCE = (
-    "Members mention the assistant in an allowed channel, and threads follow "
-    "their parent."
-)
-TEXT_CHANNEL = FakeChannel(id=20, name="general", type=TEXT)
+GENERAL = FakeChannel(id=20, name="general", type=TEXT)
+OPS = FakeChannel(id=30, name="ops", type=TEXT)
+
+type Change = Callable[[SettingsView, Any], Awaitable[None]]
+CHANGES: list[Change] = [
+    lambda view, interaction: view.toggle(interaction),
+    lambda view, interaction: view.update_channels(interaction, add={20}),
+    lambda view, interaction: view.update_channels(interaction, remove={20}),
+]
+every_change = pytest.mark.parametrize("change", CHANGES, ids=["toggle", "add", "rm"])
 
 
 def make_view(
-    store: RecordingStore,
-    server: object,
-    *,
-    policy: GuildPolicy | None = None,
-    user: FakeUser | None = None,
+    store: Any, server: FakeGuild, *, enabled: bool = False, channels: Any = ()
 ) -> SettingsView:
     return SettingsView(
         store=store,
-        guild=server,  # type: ignore[arg-type]
-        user=user or FakeUser(id=99),
-        policy=policy or GuildPolicy(enabled=False, channel_ids=frozenset()),
+        guild=server,
+        user=FakeUser(id=99),
+        policy=GuildPolicy(enabled=enabled, channel_ids=frozenset(channels)),
     )
 
 
-async def open_view(
-    store: GuildPolicyStore, server: object, *, user: FakeUser | None = None
-) -> SettingsView:
-    return SettingsView(
-        store=store,
-        guild=server,  # type: ignore[arg-type]
-        user=user or FakeUser(id=99),
-        policy=await store.get(10),
-    )
-
-
-async def test_view_has_a_300_second_timeout_and_batch_text_selects() -> None:
-    view = make_view(RecordingStore(), guild())
-
-    assert view.timeout == 300
-
-    selects = [
-        item for item in view.children if isinstance(item, discord.ui.ChannelSelect)
-    ]
-    assert {select.custom_id for select in selects} == {
-        "settings_add_channels",
-        "settings_remove_channels",
-    }
-    assert all(select.max_values == 25 for select in selects)
-    assert all(select.channel_types == list(CHANNEL_TYPES) for select in selects)
-
-    buttons = {
-        item.custom_id: item
-        for item in view.children
+def buttons(view: SettingsView) -> dict[str | None, discord.ui.Button[Any]]:
+    return {
+        item.label: item
+        for item in view.walk_children()
         if isinstance(item, discord.ui.Button)
     }
-    assert set(buttons) == {"settings_enable", "settings_disable"}
-    assert buttons["settings_enable"].disabled is False
-    assert buttons["settings_disable"].disabled is True
 
 
-async def test_render_text_reports_status_usage_and_zero_channel_warning() -> None:
-    disabled = make_view(RecordingStore(), guild())
-    text = disabled.render_text()
-    assert "**Assistant settings**" in text
-    assert "Status: **Disabled**" in text
-    assert "Allowed channels: none" in text
-    assert USAGE_SENTENCE in text
-    assert "mentions will not be handled" not in text
-
-    enabled = make_view(
-        RecordingStore(),
-        guild(),
-        policy=GuildPolicy(enabled=True, channel_ids=frozenset()),
-    )
-    assert "Status: **Enabled**" in enabled.render_text()
-    assert "mentions will not be handled" in enabled.render_text()
-
-
-async def test_enable_and_disable_persist_and_refresh(tmp_path: Path) -> None:
-    # Given: a disabled guild and a view opened by its administrator.
-    store = GuildPolicyStore(tmp_path / "guild-policies.json")
-    server = guild()
-    view = await open_view(store, server)
-    interaction = admin_interaction(server)
-
-    # When: the administrator enables and then disables the assistant.
-    await view.enable(interaction)
-    assert (await store.get(10)).enabled is True
-    assert "Status: **Enabled**" in view.render_text()
-    assert interaction.response.edited
-    assert mentions_none(interaction.response.edited[-1].allowed_mentions)
-
-    await view.disable(admin_interaction(server))
-    assert (await store.get(10)).enabled is False
-    assert "Status: **Disabled**" in view.render_text()
-
-
-async def test_add_and_remove_text_channels_are_filtered_escaped_and_idempotent(
-    tmp_path: Path,
-) -> None:
-    # Given: two text channels and one voice channel.
-    store = GuildPolicyStore(tmp_path / "guild-policies.json")
-    server = guild(
-        FakeChannel(id=20, name="general", type=TEXT),
-        FakeChannel(id=30, name="team_*ops*", type=TEXT),
-        FakeChannel(id=40, name="voice", type=discord.ChannelType.voice),
-    )
-    view = await open_view(store, server)
-    interaction = admin_interaction(server)
-    await view.enable(interaction)
-
-    # When: the same full selection is added twice and then partially removed.
-    await view.add_channels(interaction, tuple(server.channels.values()))
-    await view.add_channels(interaction, tuple(server.channels.values()))
-    assert (await store.get(10)).channel_ids == frozenset({20, 30})
-
-    text = view.render_text()
-    assert "`#general` (`20`)" in text
-    assert "`#team\\_\\*ops\\*` (`30`)" in text
-
-    await view.remove_channels(
-        interaction,
-        (server.channels[20], server.channels[20], server.channels[40]),
-    )
-    assert (await store.get(10)).channel_ids == frozenset({30})
-    assert "general" not in view.render_text()
-
-
-async def test_channel_names_are_escaped_and_missing_channels_render_by_id() -> None:
-    view = make_view(
-        RecordingStore(),
-        guild(
-            FakeChannel(id=20, name="general", type=TEXT),
-            FakeChannel(id=50, name="@everyone", type=TEXT),
-        ),
-        policy=GuildPolicy(enabled=True, channel_ids=frozenset({20, 50, 99})),
-    )
-
-    text = view.render_text()
-    assert "`#general` (`20`)" in text
-    assert "@\u200beveryone" in text
-    assert "@everyone" not in text
-    assert "channel `99`" in text
-
-
-async def test_callbacks_read_before_and_after_each_change() -> None:
-    store = RecordingStore()
-    server = guild(TEXT_CHANNEL)
-    view = make_view(store, server)
-    interaction = admin_interaction(server)
-
-    await view.enable(interaction)
-    assert store.calls == [
-        ("get", 10),
-        ("set_enabled", 10, True),
-        ("get", 10),
-    ]
-
-    store.calls.clear()
-    await view.add_channels(interaction, (TEXT_CHANNEL,))
-    assert store.calls == [
-        ("get", 10),
-        ("add_channel", 10, 20),
-        ("get", 10),
-    ]
-
-    store.calls.clear()
-    await view.remove_channels(interaction, (TEXT_CHANNEL,))
-    assert store.calls == [
-        ("get", 10),
-        ("remove_channel", 10, 20),
-        ("get", 10),
+def selects(view: SettingsView) -> list[discord.ui.ChannelSelect[Any]]:
+    return [
+        item
+        for item in view.walk_children()
+        if isinstance(item, discord.ui.ChannelSelect)
     ]
 
 
-async def test_stale_view_preserves_external_changes(tmp_path: Path) -> None:
-    # Given: an open stale view while another actor enables and allows a channel.
-    store = GuildPolicyStore(tmp_path / "guild-policies.json")
-    server = guild(FakeChannel(id=30, name="ops", type=TEXT))
-    view = await open_view(store, server)
-    await store.set_enabled(10, enabled=True)
-    await store.add_channel(10, 30)
-
-    # When: the stale view toggles the policy off.
-    await view.disable(admin_interaction(server))
-
-    # Then: the external channel survives and the displayed state is refreshed.
-    policy = await store.get(10)
-    assert policy.enabled is False
-    assert policy.channel_ids == frozenset({30})
-    assert "`#ops` (`30`)" in view.render_text()
-
-
-@pytest.mark.parametrize(
-    ("method", "args"),
-    [
-        ("enable", ()),
-        ("disable", ()),
-        ("add_channels", ((TEXT_CHANNEL,),)),
-        ("remove_channels", ((TEXT_CHANNEL,),)),
-    ],
-)
-async def test_every_callback_rechecks_administrator_without_store_access(
-    method: str, args: tuple[object, ...]
+async def choose(
+    select: discord.ui.ChannelSelect[Any], interaction: Any, *channels: FakeChannel
 ) -> None:
-    store = RecordingStore()
-    server = guild(TEXT_CHANNEL)
-    view = make_view(store, server)
-    interaction = non_admin_interaction(server)
-
-    await getattr(view, method)(interaction, *args)
-
-    sent = interaction.response.sent[-1]
-    assert sent.ephemeral is True
-    assert sent.content == "Only server administrators can change settings."
-    assert store.calls == []
+    select._values = list(channels)  # type: ignore[assignment]
+    await select.callback(interaction)
 
 
-@pytest.mark.parametrize(
-    ("method", "args"),
-    [
-        ("enable", ()),
-        ("disable", ()),
-        ("add_channels", ((TEXT_CHANNEL,),)),
-        ("remove_channels", ((TEXT_CHANNEL,),)),
-    ],
-)
-async def test_every_callback_requires_a_guild(
-    method: str, args: tuple[object, ...]
-) -> None:
-    store = RecordingStore()
-    view = make_view(store, guild(TEXT_CHANNEL))
-    interaction = FakeInteraction(
-        guild=None,
-        user=FakeUser(id=99),
-        permissions=FakePermissions(administrator=True),
-    )
-
-    await getattr(view, method)(interaction, *args)
-
-    sent = interaction.response.sent[-1]
-    assert sent.ephemeral is True
-    assert sent.content == "Settings are only available in a server."
-    assert store.calls == []
-
-
-@pytest.mark.parametrize(
-    ("method", "args"),
-    [
-        ("enable", ()),
-        ("disable", ()),
-        ("add_channels", ((TEXT_CHANNEL,),)),
-        ("remove_channels", ((TEXT_CHANNEL,),)),
-    ],
-)
-async def test_every_callback_rechecks_the_invoker_without_store_access(
-    method: str, args: tuple[object, ...]
-) -> None:
-    store = RecordingStore()
-    server = guild(TEXT_CHANNEL)
-    view = make_view(store, server)
-    intruder = FakeInteraction(
-        guild=server,
-        user=FakeUser(id=100),
-        permissions=FakePermissions(administrator=True),
-    )
-
-    await getattr(view, method)(intruder, *args)
-
-    sent = intruder.response.sent[-1]
-    assert sent.ephemeral is True
-    assert "Only the administrator who opened" in (sent.content or "")
-    assert store.calls == []
-
-
-async def test_view_is_invoker_only() -> None:
-    store = RecordingStore()
-    server = guild(TEXT_CHANNEL)
-    view = make_view(store, server)
-
-    invoker = FakeInteraction(
-        guild=server,
-        user=FakeUser(id=99),
-        permissions=FakePermissions(administrator=True),
-    )
-    assert await view.interaction_check(invoker) is True
-
-    intruder = FakeInteraction(
-        guild=server,
-        user=FakeUser(id=100),
-        permissions=FakePermissions(administrator=True),
-    )
-    assert await view.interaction_check(intruder) is False
-    sent = intruder.response.sent[-1]
-    assert sent.ephemeral is True
-    assert "Only the administrator who opened" in (sent.content or "")
-    assert mentions_none(sent.allowed_mentions)
-    assert store.calls == []
-
-
-@pytest.mark.parametrize(
-    ("method", "args"),
-    [
-        ("enable", ()),
-        ("disable", ()),
-        ("add_channels", ((TEXT_CHANNEL,),)),
-        ("remove_channels", ((TEXT_CHANNEL,),)),
-    ],
-)
-async def test_save_failure_sends_fixed_ephemeral_without_path(
-    method: str,
-    args: tuple[object, ...],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # Given: every save attempt fails with an OSError that names a path.
-    caplog.set_level(logging.WARNING, logger="rosetta.settings.view")
-    store = RecordingStore(
-        mutation_error=OSError("disk full at /secret/guild-policies.json")
-    )
-    server = guild(TEXT_CHANNEL)
-    view = make_view(store, server)
-    interaction = admin_interaction(server)
-
-    # When: the callback attempts the change.
-    await getattr(view, method)(interaction, *args)
-
-    # Then: the admin sees only the fixed message and the reason stays in the log.
-    sent = interaction.response.sent[-1]
-    assert sent.content == SETTINGS_UNAVAILABLE_MESSAGE
-    assert sent.ephemeral is True
-    assert "/secret" not in (sent.content or "")
-    assert interaction.response.edited == []
-    assert any(
-        "disk full" in str(record.exc_info[1])
-        for record in caplog.records
-        if record.exc_info is not None
-    )
-
-
-async def test_load_failure_on_callback_sends_fixed_ephemeral_without_path(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # Given: reading the policy fails before the mutation.
-    caplog.set_level(logging.WARNING, logger="rosetta.settings.view")
-    store = RecordingStore(
-        get_error=GuildPolicyLoadError(Path("/secret/guild-policies.json"), "bad json")
-    )
-    server = guild(TEXT_CHANNEL)
-    view = make_view(store, server)
-    interaction = admin_interaction(server)
-
-    # When: the administrator presses enable.
-    await view.enable(interaction)
-
-    # Then: the reply is fixed and ephemeral, and the reason is logged.
-    sent = interaction.response.sent[-1]
-    assert sent.content == SETTINGS_UNAVAILABLE_MESSAGE
-    assert sent.ephemeral is True
-    assert "/secret" not in (sent.content or "")
-    assert interaction.response.edited == []
-    assert any(
-        "bad json" in str(record.exc_info[1])
-        for record in caplog.records
-        if record.exc_info is not None
-    )
-
-
-async def test_long_channel_list_stays_under_the_discord_limit() -> None:
+async def test_view_uses_components_v2_and_fits_discord_limits() -> None:
     channels = {
-        number: FakeChannel(id=number, name="long-channel-name-" * 5, type=TEXT)
-        for number in range(10**18, 10**18 + 80)
+        number: FakeChannel(id=number, name="x", type=TEXT)
+        for number in range(10**18, 10**18 + 300)
     }
     view = make_view(
         RecordingStore(),
         FakeGuild(id=10, channels=channels),
-        policy=GuildPolicy(enabled=True, channel_ids=frozenset(channels)),
+        enabled=True,
+        channels=[*channels, 5],
     )
 
-    text = view.render_text()
+    assert view.has_components_v2()
+    assert view.timeout == 300
+    assert view.content_length() <= 4000
+    assert view.total_children_count <= 40
+    assert " more" in view_text(view)
+    view.to_components()
 
-    assert len(text) <= 2000
-    assert " more" in text
+
+async def test_state_is_explained() -> None:
+    off = make_view(RecordingStore(), guild(GENERAL), channels=[20])
+    assert "**Off**" in view_text(off)
+    assert set(buttons(off)) == {"Turn on"}
+
+    no_channel = make_view(RecordingStore(), guild(GENERAL), enabled=True)
+    assert "no channel is allowed" in view_text(no_channel)
+    assert "None yet" in view_text(no_channel)
+
+    on = make_view(RecordingStore(), guild(GENERAL), enabled=True, channels=[20])
+    assert "🟢 **On**" in view_text(on)
+    assert "Allowed channels (1)\n<#20>" in view_text(on)
+    assert set(buttons(on)) == {"Turn off"}
 
 
+async def test_toggle_persists_and_redraws(tmp_path: Path) -> None:
+    store = GuildPolicyStore(tmp_path / "guild-policies.json")
+    server = guild(GENERAL)
+    view = make_view(store, server)
+    interaction = owner_interaction(server)
+
+    await buttons(view)["Turn on"].callback(interaction)
+    assert (await store.get(10)).enabled is True
+    edited = interaction.response.edited[-1]
+    assert edited.view is view
+    assert edited.content is None
+    assert mentions_none(edited.allowed_mentions)
+
+    await buttons(view)["Turn off"].callback(owner_interaction(server))
+    assert (await store.get(10)).enabled is False
+
+
+async def test_menu_shows_the_allowed_channels_and_sets_them(tmp_path: Path) -> None:
+    store = GuildPolicyStore(tmp_path / "guild-policies.json")
+    await store.update_channels(10, add={20})
+    server = guild(GENERAL, OPS)
+    view = make_view(store, server, channels=[20])
+
+    (select,) = selects(view)
+    assert select.min_values == 0
+    assert select.channel_types == list(CHANNEL_TYPES)
+    assert [value.id for value in select.default_values] == [20]
+
+    await choose(select, owner_interaction(server), OPS)
+    assert (await store.get(10)).channel_ids == {30}
+    assert [value.id for value in selects(view)[0].default_values] == [30]
+
+    await choose(selects(view)[0], owner_interaction(server))
+    assert (await store.get(10)).channel_ids == frozenset()
+
+
+async def test_stale_menu_keeps_a_change_made_elsewhere(tmp_path: Path) -> None:
+    store = GuildPolicyStore(tmp_path / "guild-policies.json")
+    await store.update_channels(10, add={20})
+    server = guild(GENERAL, OPS, FakeChannel(id=40, name="new", type=TEXT))
+    view = make_view(store, server, channels=[20])
+    await store.update_channels(10, add={40})
+
+    await choose(selects(view)[0], owner_interaction(server), OPS)
+
+    assert (await store.get(10)).channel_ids == {30, 40}
+
+
+async def test_more_channels_than_one_menu_holds(tmp_path: Path) -> None:
+    store = GuildPolicyStore(tmp_path / "guild-policies.json")
+    channels = {
+        number: FakeChannel(id=number, name="x", type=TEXT)
+        for number in range(1, SELECT_LIMIT + 2)
+    }
+    allowed = set(range(1, SELECT_LIMIT + 1))
+    await store.update_channels(10, add=allowed)
+    server = FakeGuild(id=10, channels=channels)
+    view = make_view(store, server, channels=allowed)
+
+    add, _ = selects(view)
+    await choose(add, owner_interaction(server), channels[SELECT_LIMIT + 1])
+    assert len((await store.get(10)).channel_ids) == SELECT_LIMIT + 1
+
+    _, remove = selects(view)
+    await choose(remove, owner_interaction(server), channels[1], channels[2])
+    assert (await store.get(10)).channel_ids == set(channels) - {1, 2}
+    assert len(selects(view)) == 1
+
+
+async def test_deleted_channels_can_be_cleaned_up(tmp_path: Path) -> None:
+    store = GuildPolicyStore(tmp_path / "guild-policies.json")
+    await store.update_channels(10, add={20, 98, 99})
+    server = guild(GENERAL)
+    view = make_view(store, server, channels=[20, 98, 99])
+
+    assert "no longer exist: 2" in view_text(view)
+    assert [value.id for value in selects(view)[0].default_values] == [20]
+
+    await buttons(view)["Clean up"].callback(owner_interaction(server))
+    assert (await store.get(10)).channel_ids == {20}
+    assert "Clean up" not in buttons(view)
+
+
+@pytest.mark.parametrize("kind", CHANNEL_TYPES)
+async def test_parents_of_threads_can_be_allowed(kind: discord.ChannelType) -> None:
+    posts = FakeChannel(id=70, name="posts", type=kind)
+    voice = FakeChannel(id=71, name="voice", type=discord.ChannelType.voice)
+    store = RecordingStore()
+    server = guild(posts, voice)
+
+    await choose(
+        selects(make_view(store, server))[0], owner_interaction(server), posts, voice
+    )
+
+    assert store.policy.channel_ids == {70}
+
+
+async def test_only_the_person_who_opened_it_can_use_it() -> None:
+    server = guild(GENERAL)
+    view = make_view(RecordingStore(), server)
+    intruder = other_interaction(server)
+
+    assert await view.interaction_check(owner_interaction(server)) is True  # type: ignore[arg-type]
+    assert await view.interaction_check(intruder) is False  # type: ignore[arg-type]
+    (sent,) = intruder.response.sent
+    assert "Only the person who opened" in (sent.content or "")
+    assert sent.ephemeral is True
+    assert mentions_none(sent.allowed_mentions)
+
+
+@every_change
 @pytest.mark.parametrize(
-    "kind",
+    "errors",
     [
-        discord.ChannelType.news,
-        discord.ChannelType.forum,
-        discord.ChannelType.media,
+        {"mutation_error": OSError("disk full at /secret/file")},
+        {"get_error": GuildPolicyLoadError(Path("/secret/file"), "disk full")},
     ],
 )
-async def test_parents_of_threads_can_be_allowed(
-    kind: discord.ChannelType,
+async def test_failure_shows_a_fixed_message_and_logs_the_reason(
+    change: Change, errors: dict[str, Exception], caplog: pytest.LogCaptureFixture
 ) -> None:
-    channel = FakeChannel(id=70, name="posts", type=kind)
-    view = make_view(RecordingStore(), FakeGuild(id=10, channels={70: channel}))
+    caplog.set_level(logging.WARNING, logger="rosetta.settings.view")
+    server = guild(GENERAL)
+    interaction = owner_interaction(server)
 
-    assert view._allowed_channel_ids([channel]) == (70,)
+    await change(make_view(RecordingStore(**errors), server), interaction)
+
+    sent = interaction.response.sent[-1]
+    assert sent.content == SETTINGS_UNAVAILABLE_MESSAGE
+    assert sent.ephemeral is True
+    assert interaction.response.edited == []
+    assert "disk full" in caplog.text
+
+
+async def test_expired_view_is_disabled_on_screen() -> None:
+    server = guild(GENERAL)
+    view = make_view(RecordingStore(), server, enabled=True, channels=[20])
+    opened = owner_interaction(server)
+    view.bind(opened)  # type: ignore[arg-type]
+
+    await view.on_timeout()
+
+    assert all(item.disabled for item in (*buttons(view).values(), *selects(view)))
+    assert "Expired" in view_text(view)
+    assert mentions_none(opened.original_edits[-1].allowed_mentions)

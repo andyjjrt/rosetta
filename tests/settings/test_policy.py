@@ -53,7 +53,7 @@ async def test_allows_requires_enabled_guild_and_allowed_channel(
     # Given: an enabled guild with one allowed channel.
     store = GuildPolicyStore(policy_path(tmp_path))
     await store.set_enabled(10, enabled=True)
-    await store.add_channel(10, 20)
+    await store.update_channels(10, add={20})
 
     # When / Then: only the exact enabled guild and channel pair is allowed.
     assert await store.allows(10, 20) is True
@@ -71,11 +71,11 @@ async def test_mutations_persist_as_deterministic_compact_json(
     path = policy_path(tmp_path)
     store = GuildPolicyStore(path)
     await store.set_enabled(100, enabled=True)
-    await store.add_channel(100, 30)
-    await store.add_channel(100, 20)
-    await store.add_channel(100, 100)
+    await store.update_channels(100, add={30})
+    await store.update_channels(100, add={20})
+    await store.update_channels(100, add={100})
     await store.set_enabled(10, enabled=False)
-    await store.add_channel(10, 5)
+    await store.update_channels(10, add={5})
 
     # When / Then: the file is compact JSON with numeric sorting and loads back.
     assert path.read_text(encoding="utf-8") == (
@@ -98,11 +98,11 @@ async def test_mutations_reload_state_and_are_idempotent(tmp_path: Path) -> None
     second = GuildPolicyStore(path)
 
     # When: repeated and interleaved mutations run.
-    await first.add_channel(10, 20)
-    await first.add_channel(10, 20)
-    await second.add_channel(10, 30)
-    await first.remove_channel(10, 20)
-    await first.remove_channel(10, 20)
+    await first.update_channels(10, add={20})
+    await first.update_channels(10, add={20})
+    await second.update_channels(10, add={30})
+    await first.update_channels(10, remove={20})
+    await first.update_channels(10, remove={20})
 
     # Then: each read-modify-write preserved the other writer's state.
     assert (await first.get(10)).channel_ids == frozenset({30})
@@ -115,7 +115,7 @@ async def test_concurrent_channel_updates_do_not_lose_data(tmp_path: Path) -> No
     expected = frozenset(range(20, 40))
 
     async def add(channel_id: int) -> None:
-        await store.add_channel(10, channel_id)
+        await store.update_channels(10, add={channel_id})
 
     # When: the updates run concurrently through the store.
     async with anyio.create_task_group() as task_group:
@@ -248,9 +248,9 @@ async def test_mutations_never_overwrite_an_unparseable_policy(
     with pytest.raises(GuildPolicyLoadError):
         await store.set_enabled(10, enabled=True)
     with pytest.raises(GuildPolicyLoadError):
-        await store.add_channel(10, 20)
+        await store.update_channels(10, add={20})
     with pytest.raises(GuildPolicyLoadError):
-        await store.remove_channel(10, 20)
+        await store.update_channels(10, remove={20})
     assert path.read_bytes() == original
     assert sibling_temps(path) == []
 
@@ -341,7 +341,7 @@ async def test_replace_failure_cleans_temp_and_preserves_source(
 
     # When / Then: the save failure propagates and leaves no temp files.
     with pytest.raises(PermissionError):
-        await store.add_channel(10, 20)
+        await store.update_channels(10, add={20})
     assert path.read_bytes() == original
     assert sibling_temps(path) == []
 
@@ -371,7 +371,7 @@ async def test_negative_channel_ids_are_rejected(
 
     # When / Then: channel mutations reject it and no file is created.
     with pytest.raises(GuildPolicyLoadError):
-        await store.add_channel(10, channel_id)
+        await store.update_channels(10, add={channel_id})
     with pytest.raises(GuildPolicyLoadError):
-        await store.remove_channel(10, channel_id)
+        await store.update_channels(10, remove={channel_id})
     assert path.exists() is False

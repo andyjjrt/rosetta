@@ -674,6 +674,27 @@ class WeftlineRuns:
             return run_id, duplicate
         raise Unavailable("Weftline core did not confirm the run") from last_error
 
+    async def reset_session(self, session: str) -> None:
+        """Make later runs in the session forget everything before now."""
+        if self._fatal is not None:
+            raise Unavailable(
+                "Weftline connection stopped permanently"
+            ) from self._fatal
+        try:
+            await self._client.wait_ready(timeout=self._connect_timeout)
+            await self._client.request(
+                "session.reset", {"session": session}, timeout=self._request_timeout
+            )
+        except WeftlineError as exc:
+            if exc.code == "not_found":
+                return  # Nothing was ever said in this session.
+            if exc.code == "busy":
+                raise Busy from exc
+            logger.warning("Weftline refused session.reset: code=%s", exc.code)
+            raise Unavailable(exc.code) from exc
+        except (ConnectionLost, TimeoutError) as exc:
+            raise Unavailable("Weftline core did not confirm the reset") from exc
+
     async def run(self, request: RunRequest) -> RunHandle:
         """Start a run and return a handle streaming its events."""
         if self._fatal is not None:

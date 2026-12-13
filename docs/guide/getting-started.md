@@ -64,14 +64,14 @@ Compose starts three services: `rosetta`, `weftline`, and `golalink`. No ports a
 
 In every server where the bot should work:
 
-1. Run `/settings`. Only server administrators can open it.
-2. Press **Enable**.
-3. Use the **Add channels** menu to select one or more text, announcement or forum channels. The view accepts up to 25 channels per batch; add more in another batch if needed.
+1. Run `/settings`. Only the bot's owner can open it, and needs the Administrator permission in the server to see it.
+2. Press **Turn on**.
+3. Tick the allowed channels in the menu: text, announcement, forum or media channels. Changes are saved at once.
 4. Dismiss the ephemeral message when you are done. The view also expires after five minutes.
 
-Messages in other channels are ignored. A thread uses its parent channel's allowlist; allowing the parent is enough. The view is valid for five minutes, and only the administrator who opened it can use its buttons.
+Messages in other channels are ignored. A thread uses its parent channel's allowlist; allowing the parent is enough. The view is valid for five minutes, and only the person who opened it can use its buttons.
 
-To stop the bot in a server, run `/settings` again and press **Disable**.
+To stop the bot in a server, run `/settings` again and press **Turn off**.
 
 ## Try it
 

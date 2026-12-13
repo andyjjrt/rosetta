@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Sequence
-from typing import Final, Protocol
+from collections.abc import Awaitable, Callable, Collection, Iterable
+from typing import Any, Final, Protocol
 
 import discord
+from discord import ui
 
 from rosetta.settings.policy import GuildPolicy, GuildPolicyLoadError
 
 logger = logging.getLogger(__name__)
 
-BATCH_LIMIT: Final = 25
+# The most Discord lets one select menu hold.
+SELECT_LIMIT: Final = 25
 TIMEOUT_SECONDS: Final = 300
 # Forum and media posts are threads, so their parent has to be selectable.
 CHANNEL_TYPES: Final = (
@@ -21,8 +23,8 @@ CHANNEL_TYPES: Final = (
     discord.ChannelType.forum,
     discord.ChannelType.media,
 )
-# Keeps the whole message under Discord's 2000 characters.
-_CHANNEL_LIST_LIMIT: Final = 1500
+# Keeps the whole view under Discord's 4000 characters.
+_CHANNEL_LIST_LIMIT: Final = 2500
 SETTINGS_UNAVAILABLE_MESSAGE: Final = "Settings are unavailable. Try again later."
 
 
@@ -31,9 +33,13 @@ class PolicyStore(Protocol):
 
     async def set_enabled(self, guild_id: int, *, enabled: bool) -> None: ...
 
-    async def add_channel(self, guild_id: int, channel_id: int) -> None: ...
-
-    async def remove_channel(self, guild_id: int, channel_id: int) -> None: ...
+    async def update_channels(
+        self,
+        guild_id: int,
+        *,
+        add: Collection[int] = (),
+        remove: Collection[int] = (),
+    ) -> None: ...
 
 
 class SettingsGuild(Protocol):
@@ -44,7 +50,6 @@ class SettingsGuild(Protocol):
 
 class SettingsChannel(Protocol):
     id: int
-    name: str
     type: discord.ChannelType
 
 
@@ -52,7 +57,7 @@ class SettingsUser(Protocol):
     id: int
 
 
-class SettingsView(discord.ui.View):
+class SettingsView(ui.LayoutView):
     def __init__(
         self,
         *,
@@ -67,80 +72,60 @@ class SettingsView(discord.ui.View):
         self._guild_id = guild.id
         self._user_id = user.id
         self._policy = policy
-        self._refresh_items()
+        # The newest interaction; its token can still edit the message on timeout.
+        self._interaction: discord.Interaction | None = None
+        self._build()
+
+    def bind(self, interaction: discord.Interaction) -> None:
+        """Remember the interaction that shows this view."""
+        self._interaction = interaction
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        # The command opens this view for the bot's owner only.
         if interaction.user.id == self._user_id:
             return True
-
         await self._send_ephemeral(
             interaction,
-            "Only the administrator who opened these settings can use this view.",
+            "Only the person who opened these settings can use this view.",
         )
         return False
 
-    def render_text(self) -> str:
-        status = "Enabled" if self._policy.enabled else "Disabled"
-        channels = self._format_allowed_channels()
-        text = (
-            "**Assistant settings**\n"
-            f"Status: **{status}**\n"
-            f"Allowed channels: {channels}\n"
-            "Members mention the assistant in an allowed channel, and threads "
-            "follow their parent."
-        )
-        if self._policy.enabled and not self._policy.channel_ids:
-            text += (
-                "\nThe assistant is enabled, but mentions will not be handled "
-                "until at least one channel is allowed."
+    async def on_timeout(self) -> None:
+        if self._interaction is None:
+            return
+        for item in self.walk_children():
+            if isinstance(item, ui.Button | ui.ChannelSelect):
+                item.disabled = True
+        self.add_item(ui.TextDisplay("-# Expired. Run `/settings` again."))
+        try:
+            await self._interaction.edit_original_response(
+                view=self, allowed_mentions=discord.AllowedMentions.none()
             )
-        return text
+        except discord.HTTPException:
+            logger.debug("Could not mark the settings view as expired", exc_info=True)
 
-    async def enable(self, interaction: discord.Interaction) -> None:
-        if not await self._ensure_callback_allowed(interaction):
-            return
+    async def toggle(self, interaction: discord.Interaction) -> None:
+        # What the button said, not what the store says now.
+        enabled = not self._policy.enabled
         await self._apply(
             interaction,
-            lambda: self._store.set_enabled(self._guild_id, enabled=True),
+            lambda: self._store.set_enabled(self._guild_id, enabled=enabled),
         )
 
-    async def disable(self, interaction: discord.Interaction) -> None:
-        if not await self._ensure_callback_allowed(interaction):
-            return
+    async def update_channels(
+        self,
+        interaction: discord.Interaction,
+        *,
+        add: Iterable[int] = (),
+        remove: Iterable[int] = (),
+    ) -> None:
+        added, removed = frozenset(add), frozenset(remove)
         await self._apply(
             interaction,
-            lambda: self._store.set_enabled(self._guild_id, enabled=False),
+            lambda: self._store.update_channels(
+                self._guild_id, add=added, remove=removed
+            ),
         )
-
-    async def add_channels(
-        self,
-        interaction: discord.Interaction,
-        channels: Sequence[SettingsChannel],
-    ) -> None:
-        if not await self._ensure_callback_allowed(interaction):
-            return
-        channel_ids = self._allowed_channel_ids(channels)
-
-        async def add_all() -> None:
-            for channel_id in channel_ids:
-                await self._store.add_channel(self._guild_id, channel_id)
-
-        await self._apply(interaction, add_all)
-
-    async def remove_channels(
-        self,
-        interaction: discord.Interaction,
-        channels: Sequence[SettingsChannel],
-    ) -> None:
-        if not await self._ensure_callback_allowed(interaction):
-            return
-        channel_ids = self._allowed_channel_ids(channels)
-
-        async def remove_all() -> None:
-            for channel_id in channel_ids:
-                await self._store.remove_channel(self._guild_id, channel_id)
-
-        await self._apply(interaction, remove_all)
 
     async def _apply(
         self,
@@ -148,7 +133,6 @@ class SettingsView(discord.ui.View):
         change: Callable[[], Awaitable[None]],
     ) -> None:
         try:
-            self._policy = await self._store.get(self._guild_id)
             await change()
             self._policy = await self._store.get(self._guild_id)
         except (GuildPolicyLoadError, OSError):
@@ -156,82 +140,113 @@ class SettingsView(discord.ui.View):
             await self._send_ephemeral(interaction, SETTINGS_UNAVAILABLE_MESSAGE)
             return
 
-        self._refresh_items()
+        self._build()
         await interaction.response.edit_message(
-            content=self.render_text(),
-            view=self,
-            allowed_mentions=discord.AllowedMentions.none(),
+            view=self, allowed_mentions=discord.AllowedMentions.none()
         )
+        self._interaction = interaction
 
-    def _refresh_items(self) -> None:
+    def _build(self) -> None:
         self.clear_items()
+        policy = self._policy
+        channels = {
+            channel_id: channel
+            for channel_id in sorted(policy.channel_ids)
+            if (channel := self._guild.get_channel(channel_id)) is not None
+        }
+        deleted = policy.channel_ids - channels.keys()
 
-        enable_button = discord.ui.Button(
-            label="Enable",
-            custom_id="settings_enable",
-            style=discord.ButtonStyle.success,
-            disabled=self._policy.enabled,
+        if not policy.enabled:
+            colour = discord.Colour.light_grey()
+            status = "⚫ **Off**\nThe assistant ignores every message."
+        elif not channels:
+            colour = discord.Colour.gold()
+            status = "🟡 **On, but no channel is allowed**\nPick a channel below."
+        else:
+            colour = discord.Colour.green()
+            status = "🟢 **On**\nMembers can mention the assistant to talk to it."
+
+        toggle: ui.Button[Any] = ui.Button(
+            label="Turn off" if policy.enabled else "Turn on",
+            style=discord.ButtonStyle.danger
+            if policy.enabled
+            else discord.ButtonStyle.success,
         )
-        enable_button.callback = self.enable
-        self.add_item(enable_button)
+        toggle.callback = self.toggle
 
-        disable_button = discord.ui.Button(
-            label="Disable",
-            custom_id="settings_disable",
-            style=discord.ButtonStyle.danger,
-            disabled=not self._policy.enabled,
-        )
-        disable_button.callback = self.disable
-        self.add_item(disable_button)
-
-        add_select = discord.ui.ChannelSelect(
-            custom_id="settings_add_channels",
-            channel_types=list(CHANNEL_TYPES),
-            placeholder="Add channels allowed to mention the assistant",
-            min_values=1,
-            max_values=BATCH_LIMIT,
-        )
-
-        async def add_selected(interaction: discord.Interaction) -> None:
-            await self.add_channels(interaction, tuple(add_select.values))
-
-        add_select.callback = add_selected
-        self.add_item(add_select)
-
-        remove_select = discord.ui.ChannelSelect(
-            custom_id="settings_remove_channels",
-            channel_types=list(CHANNEL_TYPES),
-            placeholder="Remove channels from the assistant's mentions",
-            min_values=1,
-            max_values=BATCH_LIMIT,
-        )
-
-        async def remove_selected(interaction: discord.Interaction) -> None:
-            await self.remove_channels(interaction, tuple(remove_select.values))
-
-        remove_select.callback = remove_selected
-        self.add_item(remove_select)
-
-    async def _ensure_callback_allowed(self, interaction: discord.Interaction) -> bool:
-        if interaction.guild is None:
-            await self._send_ephemeral(
-                interaction,
-                "Settings are only available in a server.",
+        box: ui.Container[Any] = ui.Container(accent_colour=colour)
+        box.add_item(ui.TextDisplay("## Assistant settings"))
+        box.add_item(ui.Section(status, accessory=toggle))
+        box.add_item(ui.Separator())
+        box.add_item(
+            ui.TextDisplay(
+                f"### Allowed channels ({len(channels)})\n{_mentions(channels)}\n"
+                "-# Threads and forum posts follow their parent channel."
             )
-            return False
-        if not interaction.permissions.administrator:
-            await self._send_ephemeral(
-                interaction,
-                "Only server administrators can change settings.",
+        )
+        for select in self._channel_selects(channels):
+            box.add_item(ui.ActionRow(select))
+        if deleted:
+            clean_up: ui.Button[Any] = ui.Button(label="Clean up")
+
+            async def remove_deleted(interaction: discord.Interaction) -> None:
+                await self.update_channels(interaction, remove=deleted)
+
+            clean_up.callback = remove_deleted
+            box.add_item(
+                ui.Section(
+                    f"Channels that no longer exist: {len(deleted)}",
+                    accessory=clean_up,
+                )
             )
-            return False
-        if interaction.user.id != self._user_id:
-            await self._send_ephemeral(
-                interaction,
-                "Only the administrator who opened these settings can use this view.",
+        box.add_item(ui.Separator())
+        box.add_item(
+            ui.TextDisplay(
+                "-# Each member has a separate conversation in each channel. "
+                "Mention the assistant with only `reset` to restart yours."
             )
-            return False
-        return True
+        )
+        self.add_item(box)
+
+    def _channel_selects(
+        self, channels: dict[int, SettingsChannel]
+    ) -> list[ui.ChannelSelect[Any]]:
+        if len(channels) < SELECT_LIMIT:
+            shown = frozenset(
+                channel_id
+                for channel_id, channel in channels.items()
+                if channel.type in CHANNEL_TYPES
+            )
+            select = _channel_select("Choose the allowed channels", selected=shown)
+
+            async def choose(interaction: discord.Interaction) -> None:
+                # Only what changed in the menu, so that a stale view does not
+                # undo a change made elsewhere.
+                chosen = _selected_ids(select.values)
+                await self.update_channels(
+                    interaction, add=chosen - shown, remove=shown - chosen
+                )
+
+            select.callback = choose
+            return [select]
+
+        # One menu cannot show them all any more.
+        add_select = _channel_select("Add channels")
+        remove_select = _channel_select("Remove channels")
+
+        async def add(interaction: discord.Interaction) -> None:
+            await self.update_channels(
+                interaction, add=_selected_ids(add_select.values)
+            )
+
+        async def remove(interaction: discord.Interaction) -> None:
+            await self.update_channels(
+                interaction, remove=_selected_ids(remove_select.values)
+            )
+
+        add_select.callback = add
+        remove_select.callback = remove
+        return [add_select, remove_select]
 
     async def _send_ephemeral(
         self, interaction: discord.Interaction, message: str
@@ -242,42 +257,48 @@ class SettingsView(discord.ui.View):
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    def _format_allowed_channels(self) -> str:
-        if not self._policy.channel_ids:
-            return "none"
-        channel_ids = sorted(self._policy.channel_ids)
-        shown: list[str] = []
-        length = 0
-        for channel_id in channel_ids:
-            label = self._format_channel(channel_id)
-            length += len(label) + 2
-            if length > _CHANNEL_LIST_LIMIT:
-                break
-            shown.append(label)
-        text = ", ".join(shown)
-        hidden = len(channel_ids) - len(shown)
-        return f"{text}, and {hidden} more" if hidden else text
 
-    def _format_channel(self, channel_id: int) -> str:
-        channel = self._guild.get_channel(channel_id)
-        if channel is None:
-            return f"channel `{channel_id}`"
+def _channel_select(
+    placeholder: str, *, selected: Collection[int] = ()
+) -> ui.ChannelSelect[Any]:
+    return ui.ChannelSelect(
+        channel_types=list(CHANNEL_TYPES),
+        placeholder=placeholder,
+        min_values=0,
+        max_values=SELECT_LIMIT,
+        default_values=[
+            discord.SelectDefaultValue(
+                id=channel_id, type=discord.SelectDefaultValueType.channel
+            )
+            for channel_id in sorted(selected)
+        ],
+    )
 
-        safe_name = discord.utils.escape_mentions(
-            discord.utils.escape_markdown(channel.name)
-        )
-        return f"`#{safe_name}` (`{channel_id}`)"
 
-    def _allowed_channel_ids(
-        self, channels: Iterable[SettingsChannel]
-    ) -> tuple[int, ...]:
-        return tuple(
-            channel.id for channel in channels if channel.type in CHANNEL_TYPES
-        )
+def _selected_ids(channels: Iterable[SettingsChannel]) -> frozenset[int]:
+    return frozenset(
+        channel.id for channel in channels if channel.type in CHANNEL_TYPES
+    )
+
+
+def _mentions(channel_ids: Collection[int]) -> str:
+    if not channel_ids:
+        return "None yet"
+    shown: list[str] = []
+    length = 0
+    for channel_id in channel_ids:
+        mention = f"<#{channel_id}>"
+        length += len(mention) + 1
+        if length > _CHANNEL_LIST_LIMIT:
+            break
+        shown.append(mention)
+    hidden = len(channel_ids) - len(shown)
+    return " ".join(shown) + (f" and {hidden} more" if hidden else "")
 
 
 __all__ = (
-    "BATCH_LIMIT",
+    "CHANNEL_TYPES",
+    "SELECT_LIMIT",
     "SETTINGS_UNAVAILABLE_MESSAGE",
     "TIMEOUT_SECONDS",
     "SettingsView",

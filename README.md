@@ -21,7 +21,7 @@ Rosetta bot  --WebSocket-->  Weftline core  -->  LLM
 - Plays music on request: search or URL, playlists, queue, skip, stop, shuffle, and loop modes. The bot joins the voice channel the requester is in.
 - Searches prepared MyGO!!!!! scenes by subtitle and posts the scene as a GIF at 240, 360, or 720 pixels high.
 - Keeps one answer at a time per person and channel. Threads use their parent channel's allowlist.
-- Has exactly one slash command, `/settings`, for server administrators. **Nothing answers until an administrator enables the bot and allows at least one channel.**
+- Has exactly one slash command, `/settings`, for the bot's owner. **Nothing answers until the owner enables the bot and allows at least one channel.**
 
 ## Quick start
 

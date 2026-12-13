@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
 import discord
 
 from rosetta.settings.policy import GuildPolicy
-
-
-@dataclass(slots=True)
-class FakePermissions:
-    administrator: bool
 
 
 @dataclass(slots=True)
@@ -40,14 +36,14 @@ class FakeGuild:
 class SentMessage:
     content: str | None
     ephemeral: bool
-    view: discord.ui.View | None
+    view: discord.ui.LayoutView | None
     allowed_mentions: discord.AllowedMentions | None
 
 
 @dataclass(frozen=True, slots=True)
 class EditedMessage:
     content: str | None
-    view: discord.ui.View | None
+    view: discord.ui.LayoutView | None
     allowed_mentions: discord.AllowedMentions | None
 
 
@@ -61,7 +57,7 @@ class FakeResponse:
         content: str | None = None,
         *,
         ephemeral: bool = False,
-        view: discord.ui.View | None = None,
+        view: discord.ui.LayoutView | None = None,
         allowed_mentions: discord.AllowedMentions | None = None,
     ) -> None:
         self.sent.append(SentMessage(content, ephemeral, view, allowed_mentions))
@@ -70,7 +66,7 @@ class FakeResponse:
         self,
         *,
         content: str | None = None,
-        view: discord.ui.View | None = None,
+        view: discord.ui.LayoutView | None = None,
         allowed_mentions: discord.AllowedMentions | None = None,
     ) -> None:
         self.edited.append(EditedMessage(content, view, allowed_mentions))
@@ -80,8 +76,16 @@ class FakeResponse:
 class FakeInteraction:
     guild: FakeGuild | None
     user: FakeUser
-    permissions: FakePermissions
     response: FakeResponse = field(default_factory=FakeResponse)
+    original_edits: list[EditedMessage] = field(default_factory=list)
+
+    async def edit_original_response(
+        self,
+        *,
+        view: discord.ui.LayoutView | None = None,
+        allowed_mentions: discord.AllowedMentions | None = None,
+    ) -> None:
+        self.original_edits.append(EditedMessage(None, view, allowed_mentions))
 
 
 class RecordingStore:
@@ -109,22 +113,19 @@ class RecordingStore:
             raise self.mutation_error
         self.policy = GuildPolicy(enabled=enabled, channel_ids=self.policy.channel_ids)
 
-    async def add_channel(self, guild_id: int, channel_id: int) -> None:
-        self.calls.append(("add_channel", guild_id, channel_id))
+    async def update_channels(
+        self,
+        guild_id: int,
+        *,
+        add: Collection[int] = (),
+        remove: Collection[int] = (),
+    ) -> None:
+        self.calls.append(("update_channels", guild_id, set(add), set(remove)))
         if self.mutation_error is not None:
             raise self.mutation_error
         self.policy = GuildPolicy(
             enabled=self.policy.enabled,
-            channel_ids=self.policy.channel_ids | frozenset({channel_id}),
-        )
-
-    async def remove_channel(self, guild_id: int, channel_id: int) -> None:
-        self.calls.append(("remove_channel", guild_id, channel_id))
-        if self.mutation_error is not None:
-            raise self.mutation_error
-        self.policy = GuildPolicy(
-            enabled=self.policy.enabled,
-            channel_ids=self.policy.channel_ids - frozenset({channel_id}),
+            channel_ids=(self.policy.channel_ids | frozenset(add)) - frozenset(remove),
         )
 
 
@@ -132,13 +133,19 @@ def guild(*channels: FakeChannel) -> FakeGuild:
     return FakeGuild(id=10, channels={channel.id: channel for channel in channels})
 
 
-def admin_interaction(server: FakeGuild | None) -> FakeInteraction:
-    return FakeInteraction(server, FakeUser(id=99), FakePermissions(administrator=True))
+def owner_interaction(server: FakeGuild | None) -> FakeInteraction:
+    return FakeInteraction(server, FakeUser(id=99))
 
 
-def non_admin_interaction(server: FakeGuild | None) -> FakeInteraction:
-    return FakeInteraction(
-        server, FakeUser(id=13), FakePermissions(administrator=False)
+def other_interaction(server: FakeGuild | None) -> FakeInteraction:
+    return FakeInteraction(server, FakeUser(id=13))
+
+
+def view_text(view: discord.ui.LayoutView) -> str:
+    return "\n".join(
+        item.content
+        for item in view.walk_children()
+        if isinstance(item, discord.ui.TextDisplay)
     )
 
 

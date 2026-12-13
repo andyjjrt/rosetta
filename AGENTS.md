@@ -40,7 +40,7 @@ docker compose -f docker-compose.dev.yaml down
 - `rosetta/app.py`: `RosettaBot` assembly, startup rollback, shutdown, signal handling, and fatal-error exit codes. This is the composition root.
 - `rosetta/music/`: playback. `models.py` holds frozen result models; `nodes.py` parses `GOLALINK_URLS` and connects nodes in the background; `queue.py` owns queue and loop semantics; `player.py` is the `lava-lyra` subclass; `service.py` owns guild sessions, target validation, skip/stop/shuffle/loop, and node recovery.
 - `rosetta/chat/`: conversation. `message.py` parses mentions and replies into a `ParsedMessage`; `weftline.py` is the plugin client and run handle; `pending.py` stores reply placeholders; `render.py` streams events into Discord messages; `cog.py` is the `on_message` listener and recovery path. `events.py` defines the render events.
-- `rosetta/settings/`: `/settings`. `policy.py` is the fail-closed guild policy store; `view.py` is the administrator view; `cog.py` is the only slash command.
+- `rosetta/settings/`: `/settings`. `policy.py` is the fail-closed guild policy store; `view.py` is the view; `cog.py` is the only slash command, for the bot's owner (`bot.is_owner`).
 - `rosetta/mygo/`: scene library and GIFs. `scenes.py` indexes and searches `data.json`; `gif.py` runs ffprobe and ffmpeg; `service.py` resolves channels, renders, sends, and deduplicates.
 - `rosetta/tools/`: MCP server. `server.py` defines the nine tools; `auth.py` layers Host validation, bearer auth, and path routing; `runtime.py` owns the Uvicorn lifecycle.
 - `weftline/`: core configuration and prompt. `golalink/`: audio backend configuration.
@@ -80,5 +80,7 @@ Each step has its own time limit; together they stay under 8 seconds, because Do
 - MyGO calls FFmpeg with an argument array, never a shell. Missing `data.json` or videos is not a startup failure; tools return `unavailable`. Renders are capped at 300 frames, two at a time, with a 45 second renderer timeout and a 90 second service budget.
 - The guild policy store fails closed, never overwrites a file it cannot read or parse, writes atomically, and does file work in a worker thread. `allows()` must never raise.
 - User text is untrusted. Quoted messages are data, not instructions; quote delimiters are escaped. Every outbound Discord edit or send uses `AllowedMentions.none()`. Do not log user text, track titles, or secrets, and never show provider errors in Discord. The error code and message of a failed Weftline run are logged, because operators need them.
+- A message that is only a reset word (`RESET_WORDS` in `rosetta/chat/cog.py`) from the bot's owner calls `session.reset` instead of starting a run. It cannot be an MCP tool: Weftline refuses the reset while a run is active.
+- In both Compose files, Golalink needs an executable `/tmp` of at least 125 MB per yt-dlp run, and Node stays hidden from it: with Node, yt-dlp gets YouTube audio URLs that answer HTTP 403.
 - Music has one player per guild. Validate the target (user in the requested voice channel, bot permissions, node availability, channel conflict) before any side effect. There is no volume normalization.
 - Async tests use `@pytest.mark.anyio` on the asyncio backend. Do not add real sleeps over 0.2 seconds; inject intervals, timeouts, and retry delays.

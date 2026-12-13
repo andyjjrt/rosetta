@@ -120,7 +120,7 @@ The bot starts without the MyGO library; this is not a startup failure.
 
 The policy file could not be read or written. The reason is in the bot log. Check that `.data/rosetta/` is writable by the bot user and that `guild-policies.json` is valid JSON. The bot never overwrites a file it cannot parse.
 
-Only server administrators can use `/settings`, and only the administrator who opened the view can press its buttons. The view expires after five minutes.
+Only the bot's owner can use `/settings`: the account that owns the Discord application, or its team's admins and developers. Discord shows the command to server administrators too, but the bot refuses them. An owner who is not an administrator of the server does not see the command; allow it under **Server Settings > Integrations**. The view expires after five minutes.
 
 ## Long answers stop or split oddly
 

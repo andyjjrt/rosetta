@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Final, Literal
@@ -99,27 +100,22 @@ class GuildPolicyStore:
             updated = GuildPolicy(enabled=enabled, channel_ids=current.channel_ids)
             await self._write_off_thread(_with_policy(policy_file, guild_id, updated))
 
-    async def add_channel(self, guild_id: int, channel_id: int) -> None:
-        self._assert_id(guild_id)
-        self._assert_id(channel_id)
+    async def update_channels(
+        self,
+        guild_id: int,
+        *,
+        add: Collection[int] = (),
+        remove: Collection[int] = (),
+    ) -> None:
+        """Allow and disallow channels in one write."""
+        for value in (guild_id, *add, *remove):
+            self._assert_id(value)
         async with self._lock:
             policy_file = await self._load_off_thread()
             current = _policy_for(policy_file, guild_id)
             updated = GuildPolicy(
                 enabled=current.enabled,
-                channel_ids=current.channel_ids | frozenset({channel_id}),
-            )
-            await self._write_off_thread(_with_policy(policy_file, guild_id, updated))
-
-    async def remove_channel(self, guild_id: int, channel_id: int) -> None:
-        self._assert_id(guild_id)
-        self._assert_id(channel_id)
-        async with self._lock:
-            policy_file = await self._load_off_thread()
-            current = _policy_for(policy_file, guild_id)
-            updated = GuildPolicy(
-                enabled=current.enabled,
-                channel_ids=current.channel_ids - frozenset({channel_id}),
+                channel_ids=(current.channel_ids | frozenset(add)) - frozenset(remove),
             )
             await self._write_off_thread(_with_policy(policy_file, guild_id, updated))
 

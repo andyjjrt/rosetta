@@ -1,6 +1,6 @@
 # Using the Bot
 
-The bot is a normal chat participant in the channels an administrator allows. There are no prefix commands and no music slash commands. Talk to it in plain language, or use `/settings` if you are a server administrator.
+The bot is a normal chat participant in the channels the bot's owner allows. There are no prefix commands and no music slash commands. Talk to it in plain language, or use `/settings` if you are the bot's owner.
 
 ## Starting a conversation
 
@@ -81,19 +81,27 @@ See [MyGO videos](../deployment/mygo-videos.md) for the library setup.
 
 ## `/settings`
 
-`/settings` is the only slash command. It is available in servers only and defaults to Administrator. The command and each button re-check that the invoker is a server administrator; the view also allows only the administrator who opened it. The view times out after five minutes.
+`/settings` is the only slash command. It works in servers only, and only for the bot's owner: the account that owns the Discord application, or its team's admins and developers. Server administrators see the command, but the bot refuses them. The view times out after five minutes.
 
 The view can:
 
-- Enable or disable the bot for the server.
-- Add text, announcement, forum and media channels in batches of up to 25.
-- Remove channels in batches of up to 25.
+- Turn the bot on or off for the server.
+- Choose the allowed text, announcement, forum and media channels. The menu shows the current choice: tick a channel to allow it, untick it to remove it. From 25 channels on, there is one menu for adding and one for removing.
+- Remove channels that were deleted from the server.
 
 Threads follow their parent channel. Adding a thread itself has no effect; add the parent channel.
 
 Changes apply to new messages. An answer already in progress continues.
 
 If the policy file cannot be read or written, the view replies `Settings are unavailable. Try again later.` and writes the reason to the log. The bot denies messages until the policy is readable again.
+
+## Conversation memory
+
+Every member has a separate conversation in each channel and thread. With each message, Weftline sends the model the last 20 exchanges of that conversation, including tool results. Older ones are left out. If the conversation is still too long for the model, Weftline tries again with half of it.
+
+Conversations do not expire with time and survive restarts. To start over, mention the bot with only `reset`, `new chat`, `重置`, `重設`, `重置對話`, `重設對話`, `清除對話`, `清空對話` or `新對話`. Only the bot's owner can do this, and it affects only the owner's own conversation in that channel or thread. It does not work while the bot is still answering you. The model no longer sees the old messages, but they stay in Weftline's database.
+
+To change the number of exchanges, set `history_runs` under `agents.rosetta-bot` in `weftline/weftline.yaml` and restart Weftline. `0` turns the memory off.
 
 ## Limits and behavior summary
 
