@@ -9,6 +9,7 @@ from collections.abc import AsyncIterable
 from dataclasses import dataclass
 from typing import Final, assert_never
 
+import aiohttp
 import anyio
 import discord
 
@@ -31,6 +32,16 @@ CANCELLED_REPLY: Final = "Cancelled."
 
 _FENCE_OPEN_RE: Final = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$")
 _WHITESPACE_RUN_RE: Final = re.compile(r"\s+")
+
+# discord.py lets connection errors through as they are. A short network failure
+# must not be treated as a refusal.
+DISCORD_ERRORS: Final = (
+    discord.HTTPException,
+    aiohttp.ClientError,
+    OSError,
+    TimeoutError,
+)
+_DELIVERY_ATTEMPTS: Final = 4
 
 logger = logging.getLogger(__name__)
 
@@ -136,8 +147,7 @@ async def render(
             raise reader_error
 
         chunks = _final_chunks(terminal)
-        retry_delay = min(max(edit_interval, 0.0), 0.1)
-        await _deliver_final(preview, chunks, state.last_shown, retry_delay)
+        await _deliver_final(preview, chunks, state.last_shown, edit_interval)
     finally:
         if callable(aclose):
             await _close_stream(aclose)
@@ -207,10 +217,8 @@ async def _edit_preview(
     except (discord.NotFound, discord.Forbidden) as exc:
         logger.warning("Discord rejected preview edit (status=%s)", exc.status)
         raise RenderRejected("Discord rejected preview edit") from exc
-    except discord.HTTPException as exc:
-        logger.warning(
-            "Transient Discord error on preview edit (status=%s)", exc.status
-        )
+    except DISCORD_ERRORS as exc:
+        logger.warning("Transient Discord error on preview edit: %s", error_label(exc))
         return False
     return True
 
@@ -221,29 +229,32 @@ async def _call_with_retry(
     operation: str,
     retry_delay: float,
 ) -> None:
-    for attempt in range(2):
+    for attempt in range(1, _DELIVERY_ATTEMPTS + 1):
         try:
             await call()
             return
         except (discord.NotFound, discord.Forbidden) as exc:
             logger.warning("Discord rejected %s (status=%s)", operation, exc.status)
             raise RenderRejected(f"Discord rejected {operation}") from exc
-        except discord.HTTPException as exc:
-            if attempt == 0:
-                logger.warning(
-                    "Discord error on %s (status=%s); retrying once",
-                    operation,
-                    exc.status,
-                )
-                if retry_delay > 0:
-                    await anyio.sleep(retry_delay)
-                continue
+        except DISCORD_ERRORS as exc:
             logger.warning(
-                "Discord rejected %s after retry (status=%s)",
+                "Discord error on %s, attempt %d of %d: %s",
                 operation,
-                exc.status,
+                attempt,
+                _DELIVERY_ATTEMPTS,
+                error_label(exc),
             )
-            raise RenderRejected(f"Discord rejected {operation}") from exc
+            if attempt == _DELIVERY_ATTEMPTS:
+                raise RenderRejected(f"Discord rejected {operation}") from exc
+            await anyio.sleep(retry_delay)
+            retry_delay *= 2
+
+
+def error_label(exc: BaseException) -> str:
+    """Describe a Discord failure without its text, which may quote the message."""
+    status = getattr(exc, "status", None)
+    name = type(exc).__name__
+    return name if status is None else f"{name} (status={status})"
 
 
 async def _close_stream(aclose) -> None:

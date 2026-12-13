@@ -6,6 +6,7 @@ import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
+import aiohttp
 import anyio
 import discord
 import pytest
@@ -331,8 +332,19 @@ async def test_preview_transient_http_error_logs_and_continues(
     assert stream.close_calls == 1
 
 
-async def test_final_edit_retries_once_then_succeeds() -> None:
-    preview = FakePreview(edit_errors=[make_http_error(503)])
+async def test_short_network_failure_does_not_stop_the_answer() -> None:
+    preview = FakePreview(
+        edit_errors=[aiohttp.ServerDisconnectedError(), OSError("down"), TimeoutError()]
+    )
+    stream = ControlledStream([TextPreview("m1", "partial"), 0.02, Completed("final")])
+
+    await render(preview, stream, edit_interval=0.01)
+
+    assert [e.content for e in preview.edits] == ["final"]
+
+
+async def test_final_edit_retries_then_succeeds() -> None:
+    preview = FakePreview(edit_errors=[make_http_error(503) for _ in range(3)])
     stream = ControlledStream([Completed("recovered")])
 
     await render(preview, stream, edit_interval=0.01)
@@ -341,8 +353,8 @@ async def test_final_edit_retries_once_then_succeeds() -> None:
     assert stream.close_calls == 1
 
 
-async def test_final_edit_fails_after_one_retry_raises_render_rejected() -> None:
-    preview = FakePreview(edit_errors=[make_http_error(500), make_http_error(500)])
+async def test_final_edit_that_keeps_failing_raises_render_rejected() -> None:
+    preview = FakePreview(edit_errors=[make_http_error(500) for _ in range(4)])
     stream = ControlledStream([Completed("boom")])
 
     with pytest.raises(RenderRejected):
@@ -351,16 +363,14 @@ async def test_final_edit_fails_after_one_retry_raises_render_rejected() -> None
     assert stream.close_calls == 1
 
 
-async def test_followup_send_retries_once_and_fails_on_second_error() -> None:
+async def test_followup_send_retries_and_gives_up() -> None:
     text = ("a" * 1850) + "\n\n" + ("b" * 200)
     channel = FakeChannel(send_errors=[make_http_error(502)])
     preview = FakePreview(channel=channel)
     await render(preview, ControlledStream([Completed(text)]), edit_interval=0.01)
     assert len(channel.sends) == 1
 
-    failing_channel = FakeChannel(
-        send_errors=[make_http_error(502), make_http_error(502)]
-    )
+    failing_channel = FakeChannel(send_errors=[make_http_error(502) for _ in range(4)])
     failing_preview = FakePreview(channel=failing_channel)
     with pytest.raises(RenderRejected):
         await render(

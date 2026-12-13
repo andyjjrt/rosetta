@@ -1,0 +1,298 @@
+"""FastMCP tool definitions exposing Rosetta's music and MyGO services."""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import TYPE_CHECKING, Annotated, Literal
+
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import Field
+
+from rosetta.music.models import (
+    ActionResult,
+    Failure,
+    LoopMode,
+    PlayResult,
+    QueueResult,
+    SearchResult,
+    SkipResult,
+)
+from rosetta.mygo.service import MygoFailure, SceneResult, SendResult
+
+if TYPE_CHECKING:
+    from rosetta.music.service import MusicService
+    from rosetta.mygo.service import MygoService
+
+logger = logging.getLogger(__name__)
+
+_ID_RE = re.compile(r"[0-9]{1,20}", re.ASCII)
+
+_UserId = Annotated[
+    str,
+    Field(
+        pattern=r"^[0-9]{1,20}$",
+        description="Discord user ID (filled in by the bot).",
+    ),
+]
+_VoiceChannelId = Annotated[
+    str,
+    Field(
+        pattern=r"^[0-9]{1,20}$",
+        description="Discord voice channel ID (filled in by the bot).",
+    ),
+]
+_GuildId = Annotated[
+    str,
+    Field(
+        pattern=r"^[0-9]{1,20}$",
+        description="Discord guild ID (filled in by the bot).",
+    ),
+]
+_ChannelId = Annotated[
+    str,
+    Field(
+        pattern=r"^[0-9]{1,20}$",
+        description="Discord text channel ID (filled in by the bot).",
+    ),
+]
+_MessageId = Annotated[
+    str,
+    Field(
+        pattern=r"^[0-9]{1,20}$",
+        description="Discord message ID (filled in by the bot).",
+    ),
+]
+_Limit = Annotated[
+    int,
+    Field(ge=1, le=25, description="Maximum number of items to return (1 to 25)."),
+]
+_Resolution = Annotated[
+    Literal[240, 360, 720],
+    Field(description="Target GIF height in pixels (240, 360, or 720)."),
+]
+
+
+def _parse_discord_id(value: str, name: str) -> int:
+    if not isinstance(value, str) or _ID_RE.fullmatch(value) is None:
+        raise ToolError(f"Invalid {name}: expected 1 to 20 ASCII digits.")
+    return int(value)
+
+
+def _validate_non_blank(value: str, name: str, max_length: int) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ToolError(f"Invalid {name}: must not be blank.")
+    if len(value) > max_length:
+        raise ToolError(f"Invalid {name}: must be at most {max_length} characters.")
+    return value
+
+
+def build_server(music: MusicService, mygo: MygoService) -> FastMCP:
+    """Create the stateless JSON-HTTP FastMCP server with all 9 Rosetta tools."""
+    mcp = FastMCP(
+        name="rosetta",
+        stateless_http=True,
+        json_response=True,
+        streamable_http_path="/",
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=False
+        ),
+    )
+
+    @mcp.tool(
+        name="music_search",
+        description="Search for playable music tracks by keyword. Use when the user asks to find or list songs before playing.",
+    )
+    async def music_search(
+        keyword: Annotated[
+            str,
+            Field(min_length=1, max_length=500, description="Search query keywords."),
+        ],
+        limit: _Limit = 10,
+    ) -> SearchResult | Failure:
+        clean_keyword = _validate_non_blank(keyword, "keyword", 500)
+        try:
+            return await music.search(clean_keyword, limit=limit)
+        except Exception:
+            logger.exception("Unexpected error in tool music_search")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="music_play",
+        description="Play or enqueue a track or playlist from a URL or search query in the user's voice channel.",
+    )
+    async def music_play(
+        url: Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=2000,
+                description="Track or playlist URL, or a song search query.",
+            ),
+        ],
+        user_id: _UserId,
+        voice_channel_id: _VoiceChannelId,
+        loop: Annotated[
+            LoopMode | None,
+            Field(description="Optional loop mode: off, one, or queue."),
+        ] = None,
+        shuffle: Annotated[
+            bool,
+            Field(description="Shuffle upcoming tracks after enqueuing."),
+        ] = False,
+        top: Annotated[
+            bool,
+            Field(description="Insert tracks at the front of the upcoming queue."),
+        ] = False,
+    ) -> PlayResult | Failure:
+        clean_url = _validate_non_blank(url, "url", 2000)
+        uid = _parse_discord_id(user_id, "user_id")
+        vcid = _parse_discord_id(voice_channel_id, "voice_channel_id")
+        try:
+            return await music.play(
+                user_id=uid,
+                voice_channel_id=vcid,
+                url=clean_url,
+                loop=loop,
+                shuffle=shuffle,
+                top=top,
+            )
+        except Exception:
+            logger.exception("Unexpected error in tool music_play")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="music_skip",
+        description="Skip the currently playing track and move to the next one in the queue.",
+    )
+    async def music_skip(
+        user_id: _UserId,
+        voice_channel_id: _VoiceChannelId,
+    ) -> SkipResult | Failure:
+        uid = _parse_discord_id(user_id, "user_id")
+        vcid = _parse_discord_id(voice_channel_id, "voice_channel_id")
+        try:
+            return await music.skip(user_id=uid, voice_channel_id=vcid)
+        except Exception:
+            logger.exception("Unexpected error in tool music_skip")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="music_stop",
+        description="Stop music playback, clear the queue, and disconnect from the voice channel.",
+    )
+    async def music_stop(
+        user_id: _UserId,
+        voice_channel_id: _VoiceChannelId,
+    ) -> ActionResult | Failure:
+        uid = _parse_discord_id(user_id, "user_id")
+        vcid = _parse_discord_id(voice_channel_id, "voice_channel_id")
+        try:
+            return await music.stop(user_id=uid, voice_channel_id=vcid)
+        except Exception:
+            logger.exception("Unexpected error in tool music_stop")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="music_shuffle",
+        description="Randomly shuffle the upcoming tracks in the current guild queue.",
+    )
+    async def music_shuffle(
+        user_id: _UserId,
+        voice_channel_id: _VoiceChannelId,
+    ) -> ActionResult | Failure:
+        uid = _parse_discord_id(user_id, "user_id")
+        vcid = _parse_discord_id(voice_channel_id, "voice_channel_id")
+        try:
+            return await music.shuffle(user_id=uid, voice_channel_id=vcid)
+        except Exception:
+            logger.exception("Unexpected error in tool music_shuffle")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="music_set_loop",
+        description="Set the playback loop mode (off, one, or queue) for the active voice session.",
+    )
+    async def music_set_loop(
+        loop: Annotated[
+            LoopMode,
+            Field(description="Loop mode to set: off, one, or queue."),
+        ],
+        user_id: _UserId,
+        voice_channel_id: _VoiceChannelId,
+    ) -> ActionResult | Failure:
+        uid = _parse_discord_id(user_id, "user_id")
+        vcid = _parse_discord_id(voice_channel_id, "voice_channel_id")
+        try:
+            return await music.set_loop(user_id=uid, voice_channel_id=vcid, loop=loop)
+        except Exception:
+            logger.exception("Unexpected error in tool music_set_loop")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="music_queue",
+        description="Show the currently playing track, playback state, and upcoming queue for this server.",
+    )
+    async def music_queue(
+        guild_id: _GuildId,
+        limit: _Limit = 10,
+    ) -> QueueResult | Failure:
+        gid = _parse_discord_id(guild_id, "guild_id")
+        try:
+            return await music.queue(guild_id=gid, limit=limit)
+        except Exception:
+            logger.exception("Unexpected error in tool music_queue")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="mygo_search",
+        description="Search BanG Dream! It's MyGO!!!!! / Ave Mujica subtitle lines to find matching scene IDs.",
+    )
+    async def mygo_search(
+        text: Annotated[
+            str,
+            Field(
+                min_length=1, max_length=500, description="Dialogue text to search for."
+            ),
+        ],
+        limit: _Limit = 10,
+    ) -> SceneResult | MygoFailure:
+        clean_text = _validate_non_blank(text, "text", 500)
+        try:
+            return await mygo.search(clean_text, limit=limit)
+        except Exception:
+            logger.exception("Unexpected error in tool mygo_search")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="mygo_send",
+        description="Render a MyGO scene segment as a GIF and send it as a reply in the Discord channel.",
+    )
+    async def mygo_send(
+        segment_id: Annotated[
+            int,
+            Field(ge=0, description="Scene segment ID from mygo_search."),
+        ],
+        guild_id: _GuildId,
+        channel_id: _ChannelId,
+        message_id: _MessageId,
+        resolution: _Resolution = 240,
+    ) -> SendResult | MygoFailure:
+        gid = _parse_discord_id(guild_id, "guild_id")
+        cid = _parse_discord_id(channel_id, "channel_id")
+        mid = _parse_discord_id(message_id, "message_id")
+        try:
+            return await mygo.send(
+                guild_id=gid,
+                channel_id=cid,
+                message_id=mid,
+                segment_id=segment_id,
+                resolution=resolution,
+            )
+        except Exception:
+            logger.exception("Unexpected error in tool mygo_send")
+            raise ToolError("An internal error occurred.") from None
+
+    return mcp
