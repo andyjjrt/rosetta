@@ -7,7 +7,7 @@ services:
       BOT_DEBUG: ${BOT_DEBUG:-false}
       WEFTLINE_URL: ws://weftline:8787/plugin/v1
       WEFTLINE_TOKEN: ${WEFTLINE_TOKEN:?set WEFTLINE_TOKEN}
-      WEFTLINE_AGENT: discord-bot
+      WEFTLINE_AGENT: rosetta-bot
       GOLALINK_URLS: '["http://golalink:2333"]'
       GOLALINK_PASSWORD: ${GOLALINK_PASSWORD:?set GOLALINK_PASSWORD}
       MCP_HOST: 0.0.0.0
@@ -45,18 +45,22 @@ services:
     command: ["-config", "/etc/golalink/config.yaml"]
     volumes:
       - ./golalink:/etc/golalink:ro
+      # Hides Node: with it, yt-dlp picks a YouTube client whose audio gets HTTP 403.
+      - /dev/null:/usr/local/bin/node:ro
       - golalink-tools:/app/.tools
     stop_grace_period: 20s
     read_only: true
     tmpfs:
-      - /tmp:size=64m
+      # Each yt-dlp run unpacks about 125 MB here and loads libraries from it.
+      - /tmp:size=1g,exec
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     healthcheck:
       # The image has neither curl nor wget. Bash's /dev/tcp speaks HTTP itself.
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/2333 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *' 200 '* ]]"]
+      # It also deletes what yt-dlp leaves in /tmp when a load is cancelled.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/2333 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *' 200 '* ]] && find /tmp -maxdepth 1 -name '_MEI*' -mmin +10 -exec rm -rf {} +"]
       interval: 10s
       timeout: 5s
       retries: 12

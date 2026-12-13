@@ -46,7 +46,7 @@ class WeftlineSettings(BaseSettings):
 
     URL: str = "ws://127.0.0.1:8787/plugin/v1"
     TOKEN: SecretStr
-    AGENT: str = "discord-bot"
+    AGENT: str = "rosetta-bot"
 
     @field_validator("URL")
     @classmethod

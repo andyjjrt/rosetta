@@ -12,7 +12,7 @@ plugins:
   discord:
     token: ${WEFTLINE_TOKEN}
     allow: [trigger, subscribe]
-    agents: [discord-bot]
+    agents: [rosetta-bot]
 
 tools:
   rosetta:
@@ -21,7 +21,7 @@ tools:
     token: ${MCP_BEARER_TOKEN}
 
 agents:
-  discord-bot:
+  rosetta-bot:
     model: main
     prompt: prompts/discord-bot.md
     tools:

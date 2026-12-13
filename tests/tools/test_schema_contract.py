@@ -33,7 +33,7 @@ def validate_weftline_config_against_tools(
     config: dict[str, Any],
     live_tools: dict[str, dict[str, Any]],
 ) -> None:
-    agent_tools: dict[str, Any] = config["agents"]["discord-bot"]["tools"]
+    agent_tools: dict[str, Any] = config["agents"]["rosetta-bot"]["tools"]
     configured_rosetta: dict[str, dict[str, Any]] = {}
     for full_name, entry in agent_tools.items():
         if full_name.startswith("rosetta."):
@@ -95,7 +95,7 @@ async def test_weftline_yaml_matches_live_mcp_schema() -> None:
 async def test_schema_guard_fails_when_bind_is_renamed() -> None:
     config = yaml.safe_load(WEFTLINE_YAML.read_text(encoding="utf-8"))
     mutated = deepcopy(config)
-    play_binds = mutated["agents"]["discord-bot"]["tools"]["rosetta.music_play"]["bind"]
+    play_binds = mutated["agents"]["rosetta-bot"]["tools"]["rosetta.music_play"]["bind"]
     play_binds["wrong_user_id"] = play_binds.pop("user_id")
 
     server = build_server(FakeMusicService(), FakeMygoService())  # type: ignore[arg-type]

@@ -45,7 +45,7 @@ def _make_settings(tmp_path: Path) -> Settings:
             _env_file=None,  # type: ignore[call-arg]
             URL="ws://127.0.0.1:8787/plugin/v1",
             TOKEN=SecretStr(_FAKE_WEFTLINE_TOKEN),
-            AGENT="discord-bot",
+            AGENT="rosetta-bot",
         ),
         golalink=GolalinkSettings(
             _env_file=None,  # type: ignore[call-arg]

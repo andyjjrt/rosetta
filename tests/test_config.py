@@ -49,7 +49,7 @@ def test_load_settings_defaults_and_paths(valid_env: None) -> None:
 
     assert settings.weftline.URL == "ws://127.0.0.1:8787/plugin/v1"
     assert settings.weftline.TOKEN.get_secret_value() == _VALID_WEFTLINE_TOKEN
-    assert settings.weftline.AGENT == "discord-bot"
+    assert settings.weftline.AGENT == "rosetta-bot"
 
     assert settings.golalink.URLS == ["http://127.0.0.1:2333"]
     assert settings.golalink.PASSWORD.get_secret_value() == _VALID_GOLALINK_PASSWORD

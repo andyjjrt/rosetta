@@ -926,11 +926,15 @@ class MusicService:
             logger.info("Removed from guild %s; dropping music session", guild.id)
             await self._drop_session_unlocked(session)
 
-    async def _on_track_exception(self, player: Any, _track: Any, _error: Any) -> None:
+    async def _on_track_exception(self, player: Any, track: Any, error: Any) -> None:
         guild = getattr(player, "guild", None)
+        # Golalink does not log the reason, so this is the only place to see it.
+        reason = str(error)
+        title = getattr(track, "title", None)
+        if title:
+            reason = reason.replace(str(title), "<title>")
         logger.warning(
-            "A track failed in guild %s; the Golalink log has the reason",
-            getattr(guild, "id", "unknown"),
+            "A track failed in guild %s: %s", getattr(guild, "id", "unknown"), reason
         )
 
     async def _on_track_stuck(self, player: Any, _track: Any, threshold: Any) -> None:

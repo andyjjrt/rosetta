@@ -14,7 +14,7 @@ Invalid settings stop startup: the bot prints the variable names and a short rea
 | `BOT_DEBUG` | `false` | Set to `true` for debug logging. |
 | `WEFTLINE_URL` | `ws://127.0.0.1:8787/plugin/v1` | WebSocket URL for the Weftline plugin endpoint. Scheme must be `ws` or `wss`; a host is required; the port must be valid when present. Production Compose uses `ws://weftline:8787/plugin/v1`. |
 | `WEFTLINE_TOKEN` | required | Shared secret for the bot and Weftline. At least 16 characters after trimming. Generate it with `openssl rand -hex 24`. |
-| `WEFTLINE_AGENT` | `discord-bot` | Agent name sent to Weftline. Must not be empty and must match an `agents` entry in `weftline/weftline.yaml`. |
+| `WEFTLINE_AGENT` | `rosetta-bot` | Agent name sent to Weftline. Must not be empty and must match an `agents` entry in `weftline/weftline.yaml`. |
 | `GOLALINK_URLS` | `["http://127.0.0.1:2333"]` | JSON list of audio node URLs. Each entry must use `http` or `https`, include an explicit port from 1 to 65535, and have no path, query, or fragment. Duplicate URLs (including host case variants) are rejected. One entry per node; there is no node discovery. |
 | `GOLALINK_PASSWORD` | required | Shared password for the bot and every listed Golalink node. Must not be empty. |
 | `MCP_HOST` | `127.0.0.1` | Address for the bot's MCP listener. Must not be empty. Containers and local development set `0.0.0.0` so Weftline can reach it. |
@@ -36,7 +36,7 @@ Weftline reads these from its own environment. The bot never reads `LLM_*`.
 |---|---|---|
 | `LLM_BASE_URL` | required by Compose | OpenAI-compatible API base URL. |
 | `LLM_API_KEY` | required by Compose | API key for the model provider. |
-| `LLM_DEFAULT_MODEL` | required by Compose | Model name used by the `discord-bot` agent. |
+| `LLM_DEFAULT_MODEL` | required by Compose | Model name used by the `rosetta-bot` agent. |
 | `ROSETTA_MCP_URL` | `http://rosetta:8004/mcp/` in `weftline/weftline.yaml` | URL of the bot's MCP endpoint. The trailing slash is required. Local development sets `http://host.docker.internal:8004/mcp/`. |
 
 ## Golalink variables

@@ -38,7 +38,7 @@ from rosetta.chat.weftline import (
 pytestmark = pytest.mark.anyio
 
 TOKEN = "test-secret-token-123456"
-AGENT = "discord-bot"
+AGENT = "rosetta-bot"
 
 
 def _make_request(message_id: int = 1001, *, session: str = "1:2:3") -> RunRequest:

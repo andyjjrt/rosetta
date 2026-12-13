@@ -15,13 +15,15 @@ x-golalink: &golalink
   stop_grace_period: 20s
   read_only: true
   tmpfs:
-    - /tmp:size=64m
+    # Each yt-dlp run unpacks about 125 MB here and loads libraries from it.
+    - /tmp:size=1g,exec
   security_opt:
     - no-new-privileges:true
   cap_drop:
     - ALL
   healthcheck:
-    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/2333 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *' 200 '* ]]"]
+    # It also deletes what yt-dlp leaves in /tmp when a load is cancelled.
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/2333 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && read -r line <&3 && [[ $$line == *' 200 '* ]] && find /tmp -maxdepth 1 -name '_MEI*' -mmin +10 -exec rm -rf {} +"]
     interval: 10s
     timeout: 5s
     retries: 12

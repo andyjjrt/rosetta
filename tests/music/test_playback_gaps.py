@@ -161,4 +161,5 @@ async def test_track_errors_do_not_log_the_title(
 
     assert len(caplog.records) >= 2
     assert "PRIVATE" not in caplog.text
+    assert "<title> failed" in caplog.text
     await service.aclose()

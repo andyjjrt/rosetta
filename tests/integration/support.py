@@ -651,6 +651,9 @@ class FakeBot:
         self.user = FakeUser(BOT_ID)
         self.channels: dict[int, FakeChannel] = {}
 
+    async def is_owner(self, user: Any) -> bool:
+        return user.id == USER_ID
+
     async def wait_until_ready(self) -> None:
         return None
 
@@ -731,7 +734,7 @@ class BotSession:
         self.runs = WeftlineRuns(
             self.env.core.ws_url,
             self.token,
-            "discord-bot",
+            "rosetta-bot",
             pending,
             self.cog.on_recovered,
             self.fatal,
