@@ -53,6 +53,7 @@ Only Compose reads these.
 | Variable | Default | Meaning |
 |---|---|---|
 | `COMPOSE_PROFILES` | empty | Optional services of the production file: `workspace`, `browser`, or `workspace,browser`. |
+| `LLM_NETWORK` | `proxy` | Existing Docker network that `docker-compose.proxy.yaml` connects Weftline to. |
 | `HOST_DATA_DIR` | `./.data` | Directory on the host for the bot's data in production. |
 | `HOST_MYGO_DIR` | `./mygo-ave-video` | Directory on the host with the MyGO videos in production. |
 | `KVM_GID` | required by the development Compose file | Numeric group that owns `/dev/kvm`; the output of `stat -c %g /dev/kvm`. |

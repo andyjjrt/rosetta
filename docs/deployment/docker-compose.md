@@ -110,7 +110,28 @@ Create one Stack for everything:
 
 The host must be amd64 and must reach `LLM_BASE_URL`. Never run two bots with the same `BOT_TOKEN`; both would answer.
 
-To update, set the new tag and deploy. Then restart the Stack: Compose does not restart a service when only a mounted file changed, such as the prompt.
+To update, set the new tag and deploy. Compose does not restart a service when only a mounted file changed, such as the prompt, so set this as the post-deploy command (leave out `rosetta-browser-1` without the browser):
+
+```bash
+docker restart rosetta-weftline-1 rosetta-skills-1 rosetta-browser-1
+```
+
+## LLM gateway in another network
+
+If your LLM gateway, such as LiteLLM, runs in another stack on the same host, add `docker-compose.proxy.yaml`. It connects Weftline, and only Weftline, to that stack's network:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.proxy.yaml up -d
+```
+
+In Komodo, list both files under the file paths, in this order. Set these variables:
+
+```bash
+LLM_NETWORK=proxy
+LLM_BASE_URL=http://litellm:4000/v1
+```
+
+Use the gateway's container name and the port inside its container, not a published port. Other containers in that network can then reach Weftline on port 8787, which checks its token.
 
 ## Logs
 

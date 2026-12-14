@@ -1,0 +1,14 @@
+# Lets Weftline reach an LLM gateway, such as LiteLLM, in another stack's network:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.proxy.yaml up -d
+#
+# The network must exist. Set LLM_BASE_URL to the gateway's container name and the port
+# inside its container, for example http://litellm:4000/v1.
+services:
+  weftline:
+    networks: [default, llm]
+
+networks:
+  llm:
+    external: true
+    name: ${LLM_NETWORK:-proxy}
