@@ -22,7 +22,8 @@ _SCHEMA_VERSION = 1
 class PendingRun:
     message_id: int
     channel_id: int
-    preview_id: int
+    # The bot's answer. None until there is something to show.
+    preview_id: int | None
     run_id: str | None
     created_at: float
 
@@ -41,6 +42,7 @@ def _parse_record(raw: Any) -> PendingRun:
     if not isinstance(raw, dict):
         raise ValueError("pending run entry must be an object")
     run_id = raw.get("run_id")
+    preview_id = raw.get("preview_id")
     if run_id is not None and not isinstance(run_id, str):
         raise ValueError("run_id must be a string or null")
     created_at = raw.get("created_at")
@@ -49,7 +51,7 @@ def _parse_record(raw: Any) -> PendingRun:
     return PendingRun(
         message_id=_parse_id(raw.get("message_id")),
         channel_id=_parse_id(raw.get("channel_id")),
-        preview_id=_parse_id(raw.get("preview_id")),
+        preview_id=None if preview_id is None else _parse_id(preview_id),
         run_id=run_id,
         created_at=float(created_at),
     )
@@ -62,7 +64,7 @@ def _serialize_records(runs: dict[int, PendingRun]) -> bytes:
             {
                 "message_id": str(run.message_id),
                 "channel_id": str(run.channel_id),
-                "preview_id": str(run.preview_id),
+                "preview_id": None if run.preview_id is None else str(run.preview_id),
                 "run_id": run.run_id,
                 "created_at": run.created_at,
             }
@@ -167,6 +169,12 @@ class PendingStore:
             runs = await self._ensure_loaded()
             return list(runs.values())
 
+    async def preview_id(self, message_id: int) -> int | None:
+        """Return the bot's answer to this message, while its run is active."""
+        async with self._lock:
+            run = (await self._ensure_loaded()).get(message_id)
+            return None if run is None else run.preview_id
+
     async def add(self, run: PendingRun) -> None:
         async with self._lock:
             runs = await self._ensure_loaded()
@@ -180,6 +188,15 @@ class PendingStore:
             if existing is None or existing.run_id == run_id:
                 return
             runs[message_id] = replace(existing, run_id=run_id)
+            await self._save(runs)
+
+    async def set_preview_id(self, message_id: int, preview_id: int) -> None:
+        async with self._lock:
+            runs = await self._ensure_loaded()
+            existing = runs.get(message_id)
+            if existing is None or existing.preview_id == preview_id:
+                return
+            runs[message_id] = replace(existing, preview_id=preview_id)
             await self._save(runs)
 
     async def remove(self, message_id: int) -> None:

@@ -173,6 +173,32 @@ class MygoSettings(BaseSettings):
     DIR: Path = Path("mygo-ave-video")
 
 
+class WorkspaceSettings(BaseSettings):
+    model_config = _base_config("WORKSPACE_")
+
+    URL: str = "http://127.0.0.1:18001"
+    # Without it, the bot cannot post files from the workspace.
+    FILES_TOKEN: SecretStr | None = None
+
+    @field_validator("URL")
+    @classmethod
+    def _validate_url(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"}:
+            raise ValueError("scheme must be http or https")
+        if not parsed.hostname:
+            raise ValueError("must include a host")
+        if parsed.query or parsed.fragment:
+            raise ValueError("must not include a query or fragment")
+        return value.rstrip("/")
+
+    @field_validator("FILES_TOKEN")
+    @classmethod
+    def _validate_files_token(cls, value: SecretStr | None) -> SecretStr | None:
+        token = value.get_secret_value().strip() if value is not None else ""
+        return SecretStr(token) if token else None
+
+
 class DataSettings(BaseSettings):
     model_config = _base_config("DATA_")
 
@@ -195,6 +221,7 @@ class Settings:
     mcp: McpSettings
     music: MusicSettings
     mygo: MygoSettings
+    workspace: WorkspaceSettings
     data: DataSettings
 
 
@@ -255,6 +282,7 @@ def load_settings(env_file: str | Path | None = ".env") -> Settings:
     mcp = _load_section(McpSettings, env_file, errors)
     music = _load_section(MusicSettings, env_file, errors)
     mygo = _load_section(MygoSettings, env_file, errors)
+    workspace = _load_section(WorkspaceSettings, env_file, errors)
     data = _load_section(DataSettings, env_file, errors)
 
     if errors:
@@ -268,6 +296,7 @@ def load_settings(env_file: str | Path | None = ".env") -> Settings:
         and mcp is not None
         and music is not None
         and mygo is not None
+        and workspace is not None
         and data is not None
     )
     return Settings(
@@ -277,5 +306,6 @@ def load_settings(env_file: str | Path | None = ".env") -> Settings:
         mcp=mcp,
         music=music,
         mygo=mygo,
+        workspace=workspace,
         data=data,
     )

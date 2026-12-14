@@ -167,3 +167,17 @@ async def test_concurrent_mutations_are_serialized(tmp_path: Path) -> None:
     assert {r.message_id: r.run_id for r in reloaded} == {
         i: f"run_{i}" for i in range(20)
     }
+
+
+async def test_preview_id_is_known_only_while_the_run_is_pending(
+    tmp_path: Path,
+) -> None:
+    store = PendingStore(tmp_path / "pending.json")
+    await store.add(PendingRun(1, 2, None, None, 0.0))
+    assert await store.preview_id(1) is None
+    assert await PendingStore(tmp_path / "pending.json").all() == await store.all()
+    await store.set_preview_id(1, 3)
+    assert await PendingStore(tmp_path / "pending.json").preview_id(1) == 3
+    await store.remove(1)
+    await store.set_preview_id(1, 4)
+    assert await store.preview_id(1) is None

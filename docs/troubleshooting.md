@@ -7,7 +7,7 @@ docker compose logs -f rosetta
 docker compose logs -f weftline
 ```
 
-The bot logs to stdout. Set `BOT_DEBUG=true` and restart the bot for debug output. Model and provider errors are written to the Weftline log; they are not shown in Discord.
+The bot logs to stdout. Set `BOT_DEBUG=true` and restart the bot for debug output. For each answer it logs the run ID, the tools used, how long each took, and whether the run completed. It does not log messages, tool arguments, or tool results. `ok, no_tracks_found` means that the tool ran and reported that error code to the model. Model and provider errors are written to the Weftline log; they are not shown in Discord.
 
 ## The bot does not answer
 
@@ -91,6 +91,20 @@ Do not add model-supplied IDs to the bind list. The bot fills in Discord IDs fro
 ### The MCP server started after Weftline
 
 Weftline reconnects and lists tools again when the bot becomes reachable, so a late bot start is fine. If tools never appear, check the bot log for `MCP server listening` and verify the port and path.
+
+### The bot has new tools since Weftline started
+
+The Weftline log shows `configured tool is not offered by MCP server; omitting tool` or `tool '...' is unavailable right now`, but the bot has the tool. Weftline reads the bot's tool list when it connects and then every 60 seconds, so wait a minute after the bot restarts. If a tool was also added to `weftline/weftline.yaml`, restart Weftline:
+
+```bash
+docker compose restart weftline
+```
+
+In local development:
+
+```bash
+docker compose -f docker-compose.dev.yaml restart weftline
+```
 
 ## There is no sound
 

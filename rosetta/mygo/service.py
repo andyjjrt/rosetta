@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
 from collections import OrderedDict
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-import discord
 from discord.ext import commands
 from pydantic import BaseModel, ConfigDict
+
+from rosetta.answers import Answers
+from rosetta.attachments import resolve_channel
 
 from .gif import GifRenderer, GifRenderError, GifTooLarge
 from .scenes import Scene, SceneStore
@@ -70,6 +71,7 @@ class MygoService:
         self,
         bot: commands.Bot,
         directory: Path,
+        answers: Answers | None = None,
         *,
         renderer: GifRenderer | None = None,
         scenes: SceneStore | None = None,
@@ -77,6 +79,7 @@ class MygoService:
     ) -> None:
         self._render_timeout = render_timeout
         self._bot = bot
+        self._answers = answers or Answers()
         self._scenes = scenes or SceneStore(Path(directory))
         self._renderer = renderer or GifRenderer()
         self._sent: OrderedDict[tuple[int, int], None] = OrderedDict()
@@ -160,7 +163,7 @@ class MygoService:
         if not await asyncio.to_thread(video.is_file):
             return _failure(MygoErrorCode.UNAVAILABLE)
 
-        channel = await self._resolve_channel(guild_id, channel_id)
+        channel = await resolve_channel(self._bot, guild_id, channel_id)
         if channel is None:
             return _failure(MygoErrorCode.SEND_FAILED)
 
@@ -192,42 +195,11 @@ class MygoService:
         if not data:
             return _failure(MygoErrorCode.TOO_LARGE)
 
-        file = discord.File(io.BytesIO(data), filename=f"{segment_id}.gif")
-        reference = discord.MessageReference(
-            message_id=message_id,
-            channel_id=channel.id,
-            guild_id=guild_id,
-            fail_if_not_exists=False,
-        )
-        try:
-            await channel.send(
-                file=file,
-                reference=reference,
-                mention_author=False,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except (discord.DiscordException, OSError):
-            logger.warning("MyGO GIF could not be sent", exc_info=True)
+        if not await self._answers.add_file(
+            channel, message_id, f"{segment_id}.gif", data
+        ):
             return _failure(MygoErrorCode.SEND_FAILED)
         return SendResult()
-
-    async def _resolve_channel(
-        self, guild_id: int, channel_id: int
-    ) -> discord.abc.Messageable | None:
-        channel = self._bot.get_channel(channel_id)
-        if channel is None:
-            try:
-                channel = await self._bot.fetch_channel(channel_id)
-            except (discord.DiscordException, OSError):
-                logger.warning("MyGO channel could not be fetched", exc_info=True)
-                return None
-
-        guild = getattr(channel, "guild", None)
-        if getattr(guild, "id", None) != guild_id:
-            return None
-        if not hasattr(channel, "send"):
-            return None
-        return channel
 
     async def _finish(
         self,

@@ -1,0 +1,21 @@
+# Replaces the workspace with workspace-slim: Python only (Pyodide), no KVM.
+#
+#   docker compose -f docker-compose.dev.yaml -f docker-compose.slim.yaml up -d
+#
+# Leave this file out to go back. Each has its own volume, so files in /work do not
+# move along.
+services:
+  workspace:
+    image: ghcr.io/lumewarp/weftline-workspace-slim:0.1.1
+    environment:
+      # Same port as the other one, so Weftline and the bot need no change.
+      WORKSPACE_PORT: "8001"
+    devices: !reset []
+    group_add: !reset []
+    volumes: !override
+      - workspace-slim-dev-data:/data
+    tmpfs: !override
+      - /tmp:size=64m
+
+volumes:
+  workspace-slim-dev-data:

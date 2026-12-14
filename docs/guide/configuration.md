@@ -24,6 +24,8 @@ Invalid settings stop startup: the bot prints the variable names and a short rea
 | `MCP_ALLOWED_HOSTS` | `["127.0.0.1", "localhost"]` | JSON list of accepted HTTP `Host` headers. Must not be empty and must not contain blank entries. Production Compose uses `["rosetta"]`; local development also needs `host.docker.internal`. |
 | `MUSIC_VOLUME` | `20` | Player volume from 0 to 1000. There is no normalization; 20 is the previous default. |
 | `MYGO_DIR` | `mygo-ave-video` | Directory containing `data.json` and `{season}-{episode}.mp4` files. Production Compose uses `/app/mygo-ave-video`. |
+| `WORKSPACE_URL` | `http://127.0.0.1:18001` | Base URL from which the bot downloads files that the model exported. Production Compose uses `http://workspace:8001`. |
+| `WORKSPACE_FILES_TOKEN` | empty; required when the workspace runs | Bearer token for those downloads, shared with the workspace server. Must differ from `WORKSPACE_TOKEN`. Without it the bot cannot post workspace files. |
 | `DATA_DIR` | `.data/rosetta` | Directory for `guild-policies.json` and `pending-runs.json`. Production Compose uses `/app/.data/rosetta`. |
 
 MCP is always enabled. There is no enable flag.
@@ -38,6 +40,22 @@ Weftline reads these from its own environment. The bot never reads `LLM_*`.
 | `LLM_API_KEY` | required by Compose | API key for the model provider. |
 | `LLM_DEFAULT_MODEL` | required by Compose | Model name used by the `rosetta-bot` agent. |
 | `ROSETTA_MCP_URL` | `http://rosetta:8004/mcp/` in `weftline/weftline.yaml` | URL of the bot's MCP endpoint. The trailing slash is required. Local development sets `http://host.docker.internal:8004/mcp/`. |
+| `SKILLS_MCP_URL` | `http://skills:8002/mcp` in `weftline/weftline.yaml` | URL of the skills server. |
+| `BROWSER_MCP_URL` | `http://browser:8005/mcp` in `weftline/weftline.yaml` | URL of the optional browser tools. |
+| `CAMOFOX_API_KEY` | none; required when the browser runs | Key shared by the browser tools and the `camofox` service. |
+| `WORKSPACE_MCP_URL` | `http://workspace:8001/mcp` in `weftline/weftline.yaml` | URL of the optional workspace server. |
+| `WORKSPACE_TOKEN` | empty; required when the workspace runs | Bearer token shared by Weftline and the workspace server. |
+
+## Compose variables
+
+Only Compose reads these.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `COMPOSE_PROFILES` | empty | Optional services of the production file: `workspace`, `browser`, or `workspace,browser`. |
+| `HOST_DATA_DIR` | `./.data` | Directory on the host for the bot's data in production. |
+| `HOST_MYGO_DIR` | `./mygo-ave-video` | Directory on the host with the MyGO videos in production. |
+| `KVM_GID` | required by the development Compose file | Numeric group that owns `/dev/kvm`; the output of `stat -c %g /dev/kvm`. |
 
 ## Golalink variables
 
@@ -85,6 +103,6 @@ The committed `.env.example` also contains the local-development values and comm
 `DATA_DIR` holds two runtime files:
 
 - `guild-policies.json`: the per-guild allowlist. The store writes it atomically, keeps at most one writer at a time in the process, and refuses to overwrite a file it cannot read or parse. A missing file means "disabled".
-- `pending-runs.json`: reply placeholders that were not finished when the bot stopped. It stores message and channel IDs, not user text.
+- `pending-runs.json`: answers that were not finished when the bot stopped. It stores message and channel IDs, not user text.
 
 Back up `DATA_DIR` and the `weftline-data` volume; see [Docker Compose](../deployment/docker-compose.md#backup).

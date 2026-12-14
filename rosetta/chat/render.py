@@ -6,32 +6,32 @@ import logging
 import re
 import sys
 from collections.abc import AsyncIterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final, assert_never
 
 import aiohttp
 import anyio
 import discord
 
+from rosetta.answers import Answer
 from rosetta.chat.events import (
     Cancelled,
     Completed,
     Failed,
     RunEvent,
     TextPreview,
+    ToolFinished,
     ToolStarted,
 )
+from rosetta.chat.steps import Steps
 
-PLACEHOLDER: Final = "…"
 DISCORD_MESSAGE_LIMIT: Final = 2000
 FINAL_CHUNK_LIMIT: Final = 1900
-TOOL_NAME_LIMIT: Final = 80
 EMPTY_REPLY: Final = "No response."
 FAILED_REPLY: Final = "Something went wrong. Please try again."
 CANCELLED_REPLY: Final = "Cancelled."
 
 _FENCE_OPEN_RE: Final = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})([^\n]*)$")
-_WHITESPACE_RUN_RE: Final = re.compile(r"\s+")
 
 # discord.py lets connection errors through as they are. A short network failure
 # must not be treated as a refusal.
@@ -54,14 +54,16 @@ class RenderRejected(Exception):
 class _RenderState:
     message_id: str | None = None
     text: str = ""
-    tool_name: str = ""
+    steps: Steps = field(default_factory=Steps)
+    # From the start of a tool until the model writes again.
+    show_steps: bool = False
     last_shown: str | None = None
     last_edit_at: float | None = None
     dirty: bool = False
 
 
 async def render(
-    preview: discord.Message | discord.PartialMessage,
+    preview: Answer,
     events: AsyncIterable[RunEvent],
     *,
     edit_interval: float = 1.0,
@@ -85,11 +87,16 @@ async def render(
                     case TextPreview(message_id=message_id, text=text):
                         state.message_id = message_id
                         state.text = text
+                        state.show_steps = False
                         state.dirty = True
                         update_event.set()
-                    case ToolStarted(name=name):
-                        state.tool_name = name
-                        if not state.text:
+                    case ToolStarted(call_id=call_id, tool=tool):
+                        if state.steps.start(call_id, tool):
+                            state.show_steps = True
+                            state.dirty = True
+                            update_event.set()
+                    case ToolFinished(call_id=call_id, ok=ok):
+                        if state.steps.finish(call_id, ok):
                             state.dirty = True
                             update_event.set()
                     case Completed() | Failed() | Cancelled():
@@ -154,15 +161,11 @@ async def render(
 
 
 def _format_preview(state: _RenderState) -> str:
-    if state.text:
-        if len(state.text) <= DISCORD_MESSAGE_LIMIT:
-            return state.text
+    steps = str(state.steps) if state.show_steps else ""
+    if not steps:
         return state.text[-DISCORD_MESSAGE_LIMIT:]
-    if state.tool_name:
-        cleaned = _WHITESPACE_RUN_RE.sub(" ", state.tool_name).strip()[:TOOL_NAME_LIMIT]
-        if cleaned:
-            return f"Using tool: {discord.utils.escape_markdown(cleaned)}"
-    return ""
+    text = state.text[-(DISCORD_MESSAGE_LIMIT - len(steps) - 2) :]
+    return f"{text}\n\n{steps}" if text.strip() else steps
 
 
 def _final_chunks(terminal: Completed | Failed | Cancelled | None) -> list[str]:
@@ -180,7 +183,7 @@ def _final_chunks(terminal: Completed | Failed | Cancelled | None) -> list[str]:
 
 
 async def _deliver_final(
-    preview: discord.Message | discord.PartialMessage,
+    preview: Answer,
     chunks: list[str],
     last_shown: str | None,
     retry_delay: float,
@@ -206,9 +209,7 @@ async def _deliver_final(
         )
 
 
-async def _edit_preview(
-    preview: discord.Message | discord.PartialMessage, content: str
-) -> bool:
+async def _edit_preview(preview: Answer, content: str) -> bool:
     try:
         await preview.edit(
             content=content,

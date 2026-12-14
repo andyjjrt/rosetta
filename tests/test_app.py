@@ -27,6 +27,7 @@ from rosetta.config import (
     MygoSettings,
     Settings,
     WeftlineSettings,
+    WorkspaceSettings,
 )
 from rosetta.settings.cog import SettingsCog
 
@@ -62,6 +63,7 @@ def _make_settings(tmp_path: Path) -> Settings:
         ),
         music=MusicSettings(_env_file=None, VOLUME=20),  # type: ignore[call-arg]
         mygo=MygoSettings(_env_file=None, DIR=tmp_path / "mygo"),  # type: ignore[call-arg]
+        workspace=WorkspaceSettings(_env_file=None, FILES_TOKEN=None),  # type: ignore[call-arg]
         data=DataSettings(_env_file=None, DIR=tmp_path / "data"),  # type: ignore[call-arg]
     )
 
@@ -159,12 +161,12 @@ def _build_faked_bot(
     def music_factory(bot: Any, settings: Any, volume: int) -> _FakeService:
         return _mk_service("music")
 
-    def mygo_factory(bot: Any, directory: Path) -> _FakeService:
+    def mygo_factory(bot: Any, directory: Path, answers: Any) -> _FakeService:
         svc = _mk_service("mygo")
         events.append("init:mygo")
         return svc
 
-    def server_factory(music: Any, mygo: Any) -> object:
+    def server_factory(music: Any, mygo: Any, workspace: Any, images: Any) -> object:
         events.append("build:server")
         return object()
 
@@ -178,7 +180,7 @@ def _build_faked_bot(
             capture_callbacks["weftline"] = kwargs["on_fatal"]
         return _mk_service("weftline")
 
-    def chat_cog_factory(bot: Any, policies: Any) -> _FakeChatCog:
+    def chat_cog_factory(bot: Any, policies: Any, answers: Any) -> _FakeChatCog:
         cog = _FakeChatCog(
             bot,
             policies,

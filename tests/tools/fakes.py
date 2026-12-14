@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import io
 from typing import Any, Literal
 
+from PIL import Image
 from pydantic import SecretStr
 
 from rosetta.config import McpSettings
+from rosetta.images import ImageFailure, Picture
 from rosetta.music.models import (
     ActionResult,
     ErrorCode,
@@ -20,6 +23,7 @@ from rosetta.music.models import (
 )
 from rosetta.mygo.scenes import Scene
 from rosetta.mygo.service import MygoFailure, SceneResult, SendResult
+from rosetta.workspace import FileSent, FileUploaded, WorkspaceFailure
 
 FAKE_TOKEN = "test-mcp-bearer-token-0123456789abcdef"
 
@@ -217,6 +221,33 @@ class FakeMygoService:
         if self.failure is not None:
             return self.failure
         return SendResult(already_sent=False)
+
+
+class FakeWorkspaceFiles:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def upload(self, **kwargs: Any) -> FileUploaded | WorkspaceFailure:
+        self.calls.append(kwargs)
+        return FileUploaded(file_id="file_" + "a" * 26, name="a.csv", size=3)
+
+    async def send(self, **kwargs: Any) -> FileSent | WorkspaceFailure:
+        self.calls.append(kwargs)
+        return FileSent()
+
+
+class FakeImageViewer:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.failure: ImageFailure | None = None
+
+    async def view(self, **kwargs: Any) -> Picture | ImageFailure:
+        self.calls.append(kwargs)
+        if self.failure is not None:
+            return self.failure
+        buffer = io.BytesIO()
+        Image.new("RGB", (8, 8), "red").save(buffer, "PNG")
+        return Picture(buffer.getvalue(), "image/png", 8, 8, frames=3)
 
 
 def make_not_playing_failure() -> Failure:

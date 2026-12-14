@@ -10,6 +10,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
@@ -24,19 +25,22 @@ from starlette.requests import Request
 from starlette.responses import StreamingResponse
 from starlette.routing import Route
 
+from rosetta.answers import Answers
 from rosetta.chat.cog import ChatCog
 from rosetta.chat.pending import PendingStore
 from rosetta.chat.weftline import WeftlineRuns
 from rosetta.tools.runtime import McpRuntime
 from rosetta.tools.server import build_server
 from tests.tools.fakes import (
+    FakeImageViewer,
     FakeMusicService,
     FakeMygoService,
+    FakeWorkspaceFiles,
     make_mcp_settings,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-WEFTLINE_IMAGE = "ghcr.io/lumewarp/weftline:0.1.0"
+WEFTLINE_IMAGE = "ghcr.io/lumewarp/weftline:0.1.1"
 WEFTLINE_DIR = REPO_ROOT / "weftline"
 
 BOT_ID = 999999999999999999
@@ -310,12 +314,14 @@ class CoreProcess:
         mcp_url: str,
         token: str,
         mcp_token: str,
+        skills_url: str,
     ) -> None:
         self.tmp_path = tmp_path
         self.llm_url = llm_url
         self.mcp_url = mcp_url
         self.token = token
         self.mcp_token = mcp_token
+        self.skills_url = skills_url
         self.port = free_port()
         suffix = uuid.uuid4().hex[:12]
         self.name = f"rosetta-t13-{suffix}"
@@ -371,6 +377,8 @@ class CoreProcess:
             f"MCP_BEARER_TOKEN={self.mcp_token}",
             "-e",
             f"ROSETTA_MCP_URL={self.mcp_url}",
+            "-e",
+            f"SKILLS_MCP_URL={self.skills_url}",
             WEFTLINE_IMAGE,
         ]
         result = subprocess.run(
@@ -453,6 +461,7 @@ class Environment:
     core: CoreProcess
     music: FakeMusicService
     mygo: FakeMygoService
+    workspace: FakeWorkspaceFiles
     mcp_port: int
     mcp_token: str
     mcp_failures: list[Exception] = field(default_factory=list)
@@ -461,7 +470,7 @@ class Environment:
     async def start_mcp(self) -> None:
         if self.mcp is not None:
             return
-        server = build_server(self.music, self.mygo)  # type: ignore[arg-type]
+        server = build_server(self.music, self.mygo, self.workspace, FakeImageViewer())  # type: ignore[arg-type]
         settings = make_mcp_settings(port=self.mcp_port, token=self.mcp_token)
         runtime = McpRuntime(server, settings, self.mcp_failures.append)
         self.mcp = runtime
@@ -474,6 +483,30 @@ class Environment:
         await self.llm.aclose()
 
 
+async def _start_skills(port: int) -> subprocess.Popen[bytes]:
+    """Run the shipped skills server with the shipped skills."""
+    process = subprocess.Popen(
+        [sys.executable, str(WEFTLINE_DIR / "plugins" / "skills.py")],
+        env={"SKILLS_PORT": str(port)},
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        async with asyncio.timeout(10):
+            while True:
+                assert process.poll() is None, "the skills server stopped"
+                try:
+                    _, writer = await asyncio.open_connection("127.0.0.1", port)
+                except OSError:
+                    await asyncio.sleep(0.05)
+                    continue
+                writer.close()
+                return process
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+
+
 @asynccontextmanager
 async def environment(
     tmp_path: Path,
@@ -484,6 +517,7 @@ async def environment(
     llm = FakeLLM(handler)
     await llm.start()
     mcp_port = free_port()
+    skills_port = free_port()
     music = FakeMusicService()
     mygo = FakeMygoService()
     core = CoreProcess(
@@ -492,6 +526,7 @@ async def environment(
         mcp_url=f"http://127.0.0.1:{mcp_port}/mcp/",
         token=FAKE_WEFTLINE_TOKEN,
         mcp_token=FAKE_MCP_TOKEN,
+        skills_url=f"http://127.0.0.1:{skills_port}/mcp",
     )
     env = Environment(
         tmp_path=tmp_path,
@@ -499,16 +534,23 @@ async def environment(
         core=core,
         music=music,
         mygo=mygo,
+        workspace=FakeWorkspaceFiles(),
         mcp_port=mcp_port,
         mcp_token=FAKE_MCP_TOKEN,
     )
+    skills: subprocess.Popen[bytes] | None = None
     try:
+        # Listening before Weftline starts, so its tool is there from the first run.
+        skills = await _start_skills(skills_port)
         await core.start()
         if start_mcp:
             await env.start_mcp()
         yield env
     finally:
         await env.aclose()
+        if skills is not None:
+            skills.kill()
+            skills.wait()
 
 
 class FakeUser:
@@ -589,6 +631,10 @@ class FakeChannel:
         self.sent: list[str] = []
         self.partial_messages: dict[int, FakePreview] = {}
         self._next_preview_id = 900000
+        self.answers: dict[int, FakePreview] = {}
+
+    async def typing(self) -> None:
+        return None
 
     def next_preview_id(self) -> int:
         self._next_preview_id += 1
@@ -605,11 +651,15 @@ class FakeChannel:
         self,
         content: str = "",
         *,
-        allowed_mentions: Any = None,
+        reference: Any = None,
         **_kwargs: Any,
     ) -> FakePreview:
         self.sent.append(content)
-        preview = FakePreview(self.next_preview_id(), self)
+        preview = self.get_partial_message(self.next_preview_id())
+        preview.edits.append(content)
+        if reference is not None:
+            assert reference.message_id not in self.answers, "answered twice"
+            self.answers[reference.message_id] = preview
         return preview
 
 
@@ -629,21 +679,17 @@ class FakeMessage:
         self.author = author
         self.webhook_id: int | None = None
         self.reference: Any = None
-        self.replies: list[str] = []
-        self.preview: FakePreview | None = None
 
-    async def reply(
-        self,
-        content: str,
-        *,
-        mention_author: bool = True,
-        allowed_mentions: Any = None,
-    ) -> FakePreview:
-        self.replies.append(content)
-        preview = FakePreview(self.channel.next_preview_id(), self.channel)
-        self.channel.partial_messages[preview.id] = preview
-        self.preview = preview
-        return preview
+    @property
+    def preview(self) -> FakePreview | None:
+        """The bot's answer, with its first text as the first edit."""
+        return self.channel.answers.get(self.id)
+
+    async def wait_for_preview(self, timeout: float = 10) -> FakePreview:
+        async with asyncio.timeout(timeout):
+            while self.preview is None:
+                await asyncio.sleep(0.01)
+        return self.preview
 
 
 class FakeBot:
@@ -729,8 +775,8 @@ class BotSession:
         await self.cog.on_message(message)  # type: ignore[arg-type]
 
     async def start(self) -> None:
-        self.cog = ChatCog(self.bot, AllowAll(), edit_interval=0.0)  # type: ignore[arg-type]
         pending = PendingStore(self.pending_path)
+        self.cog = ChatCog(self.bot, AllowAll(), Answers(pending), edit_interval=0.0)  # type: ignore[arg-type]
         self.runs = WeftlineRuns(
             self.env.core.ws_url,
             self.token,
@@ -778,7 +824,7 @@ async def wait_for_tools(
     *,
     timeout: float = 15.0,
 ) -> list[dict[str, Any]]:
-    """Send probe messages until the model is offered all nine tools."""
+    """Send probe messages until the model is offered the bot's tools and the skills."""
     deadline = asyncio.get_running_loop().time() + timeout
     last_count = 0
     index = 0
@@ -790,7 +836,7 @@ async def wait_for_tools(
         await session.handle(message)
         tools = session.env.llm.requests[-1].get("tools") or []
         last_count = len(tools)
-        if last_count == 9:
+        if last_count == 13:
             return tools
         index += 1
         await asyncio.sleep(0.1)

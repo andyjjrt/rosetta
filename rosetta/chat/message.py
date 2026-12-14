@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Final
 
 import discord
 
+from rosetta.attachments import attachment_id, attachments_of
+
 QUOTE_LIMIT: Final = 2000
 QUOTE_TRUNCATED_MARKER: Final = "… [truncated]"
 _QUOTE_TAG: Final = "quoted-message"
+_ATTACHMENTS_TAG: Final = "attachments"
 _QUOTE_TAG_LOOKALIKE: Final = re.compile(
-    rf"<(\s*/?\s*{re.escape(_QUOTE_TAG)})", re.IGNORECASE
+    rf"<(\s*/?\s*(?:{re.escape(_QUOTE_TAG)}|{_ATTACHMENTS_TAG}))", re.IGNORECASE
 )
+_FILENAME_LIMIT: Final = 150
+_MAX_LISTED_ATTACHMENTS: Final = 20
 _WHITESPACE_EXCEPT_NEWLINE: Final = re.compile(r"[ \t\f\v\r]+")
 
 
@@ -67,12 +73,15 @@ def parse_message(message: discord.Message, bot_user_id: int) -> ParsedMessage |
         if reply is None or reply.author_id != bot_user_id:
             return None
         user_text = _normalize_user_text(message.content)
-    if not user_text:
+    attachments = _format_attachments(message)
+    if not user_text and not attachments:
         return None
 
     text = _format_text(
         user_text, reply if reply and reply.author_id != bot_user_id else None
     )
+    if attachments:
+        text = f"{attachments}\n\n{text}".strip()
     channel_id = message.channel.id
     return ParsedMessage(
         message_id=message.id,
@@ -123,6 +132,29 @@ def _policy_channel_id(channel: discord.abc.MessageableChannel) -> int:
 
 def _escape_quote_delimiters(text: str) -> str:
     return _QUOTE_TAG_LOOKALIKE.sub(r"&lt;\1", text)
+
+
+def _format_attachments(message: discord.Message) -> str:
+    """Describe the files on the message and on the one it replies to."""
+    replied_to = getattr(getattr(message, "reference", None), "resolved", None)
+    lines: list[str] = []
+    for source, note in ((message, ""), (replied_to, ", on the replied-to message")):
+        for index, attachment in enumerate(attachments_of(source)):
+            # JSON keeps a name with quotes or line breaks inside its own line.
+            name = json.dumps(attachment.filename[:_FILENAME_LIMIT], ensure_ascii=False)
+            kind = "image" if _is_image(attachment) else "file"
+            lines.append(
+                f"- {attachment_id(source.id, index)}: {kind} "
+                f"{_escape_quote_delimiters(name)}, {attachment.size} bytes{note}"
+            )
+    if not lines:
+        return ""
+    body = "\n".join(lines[:_MAX_LISTED_ATTACHMENTS])
+    return f"<{_ATTACHMENTS_TAG}>\n{body}\n</{_ATTACHMENTS_TAG}>"
+
+
+def _is_image(attachment: discord.Attachment) -> bool:
+    return (attachment.content_type or "").startswith("image/")
 
 
 def _format_text(user_text: str, reply: _ReplyContext | None) -> str:

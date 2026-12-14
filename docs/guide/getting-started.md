@@ -56,7 +56,7 @@ docker compose up -d
 docker compose logs -f rosetta
 ```
 
-Compose starts three services: `rosetta`, `weftline`, and `golalink`. No ports are published. The bot retries Weftline and Golalink in the background, so the start order does not matter. Wait for the bot to log that it is ready as the application user.
+Compose starts four services: `rosetta`, `weftline`, `skills`, and `golalink`. [More are optional](../deployment/docker-compose.md#optional-services). No ports are published. The bot retries Weftline and Golalink in the background, so the start order does not matter. Wait for the bot to log that it is ready as the application user.
 
 ## Allow a channel
 
@@ -82,7 +82,7 @@ In an allowed channel:
 - Join a voice channel and ask for a song: `@Rosetta play Haruhikage`.
 - Ask for a MyGO scene after preparing the videos: `@Rosetta post the scene where they practice`.
 
-The bot replies with `…`, then edits that message with the streaming answer. Long answers continue in more messages.
+Discord shows the bot as typing. The bot then replies and edits that message while the answer streams. Long answers continue in more messages.
 
 ## Optional: MyGO videos
 

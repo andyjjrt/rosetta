@@ -6,11 +6,13 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import discord
 import pytest
 
+from rosetta.answers import Answers
 from rosetta.chat.cog import (
     BUSY_REPLY,
     RESET_OWNER_ONLY_REPLY,
@@ -19,8 +21,8 @@ from rosetta.chat.cog import (
     ChatCog,
 )
 from rosetta.chat.events import Completed, RunEvent, TextPreview
-from rosetta.chat.pending import PendingRun
-from rosetta.chat.render import FAILED_REPLY, PLACEHOLDER
+from rosetta.chat.pending import PendingRun, PendingStore
+from rosetta.chat.render import FAILED_REPLY
 from rosetta.chat.weftline import AlreadyHandled, Busy, RunRequest, Unavailable
 
 pytestmark = pytest.mark.anyio
@@ -49,15 +51,37 @@ class _FakeChannel:
     parent: Any = None
     sent: list[tuple[str, discord.AllowedMentions | None]] = field(default_factory=list)
     partial_messages: dict[int, _FakePreview] = field(default_factory=dict)
+    # Message ID to the bot's answers to it.
+    answers: dict[int, list[_FakePreview]] = field(default_factory=dict)
+    guild: Any = field(default_factory=lambda: _FakeGuild(id=10))
+    send_error: Exception | None = None
+    typing_error: Exception | None = None
+    typed: int = 0
+
+    async def typing(self) -> None:
+        if self.typing_error is not None:
+            raise self.typing_error
+        self.typed += 1
 
     async def send(
         self,
         content: str = "",
         *,
         allowed_mentions: discord.AllowedMentions | None = None,
+        reference: discord.MessageReference | None = None,
+        mention_author: bool = True,
+        nonce: int | None = None,
     ) -> _FakePreview:
+        if self.send_error is not None:
+            raise self.send_error
         self.sent.append((content, allowed_mentions))
-        return _FakePreview(id=8000 + len(self.sent), channel=self)
+        preview = self.get_partial_message(8000 + len(self.sent))
+        if reference is not None:
+            assert mention_author is False
+            assert reference.message_id is not None
+            preview.edits.append((content, allowed_mentions))
+            self.answers.setdefault(reference.message_id, []).append(preview)
+        return preview
 
     def get_partial_message(self, message_id: int) -> _FakePreview:
         preview = self.partial_messages.get(message_id)
@@ -120,25 +144,15 @@ class _FakeMessage:
     author: _FakeAuthor
     webhook_id: int | None = None
     reference: Any = None
-    reply_error: Exception | None = None
-    replies: list[tuple[str, bool, discord.AllowedMentions | None]] = field(
-        default_factory=list
-    )
-    preview: _FakePreview | None = None
 
-    async def reply(
-        self,
-        content: str,
-        *,
-        mention_author: bool = True,
-        allowed_mentions: discord.AllowedMentions | None = None,
-    ) -> _FakePreview:
-        if self.reply_error is not None:
-            raise self.reply_error
-        self.replies.append((content, mention_author, allowed_mentions))
-        if self.preview is None:
-            self.preview = _FakePreview(id=5000 + self.id, channel=self.channel)
-        return self.preview
+    @property
+    def preview(self) -> _FakePreview | None:
+        """The bot's answer, with its first text as the first edit."""
+        answers = self.channel.answers.get(self.id)
+        if answers is None:
+            return None
+        assert len(answers) == 1
+        return answers[0]
 
 
 class _FakeBot:
@@ -275,7 +289,8 @@ async def test_non_bot_messages_never_call_policy_store() -> None:
         _make_message(author_bot=True),
     ):
         await cog.on_message(msg)  # type: ignore[arg-type]
-        assert msg.replies == []
+        assert msg.preview is None
+        assert msg.channel.typed == 0
 
     assert policies.calls == []
     assert runs.requests == []
@@ -292,7 +307,8 @@ async def test_disallowed_channel_stays_silent() -> None:
     await cog.on_message(msg)  # type: ignore[arg-type]
 
     assert policies.calls == [(10, 20)]
-    assert msg.replies == []
+    assert msg.preview is None
+    assert msg.channel.typed == 0
     assert runs.requests == []
 
 
@@ -335,9 +351,7 @@ async def test_happy_path_context_strings_and_thread_policy() -> None:
         "message_id": "501",
     }
 
-    assert len(msg.replies) == 1
-    assert msg.replies[0][:2] == (PLACEHOLDER, False)
-    _assert_no_mentions(msg.replies[0][2])
+    assert msg.channel.typed == 1
     assert msg.preview is not None
     assert msg.preview.edits[-1][0] == "final answer"
     _assert_no_mentions(msg.preview.edits[-1][1])
@@ -351,7 +365,7 @@ async def test_happy_path_context_strings_and_thread_policy() -> None:
     assert all(isinstance(v, str) for v in runs.requests[1].context.values())
 
 
-async def test_placeholder_reply_refused_stops_without_starting_run(
+async def test_no_run_where_the_bot_may_not_write(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     bot = _FakeBot()
@@ -361,7 +375,7 @@ async def test_placeholder_reply_refused_stops_without_starting_run(
     cog.attach(runs)  # type: ignore[arg-type]
 
     msg = _make_message(content=f"<@{BOT_ID}> super-secret-user-text")
-    msg.reply_error = _http_exc(discord.Forbidden, 403)
+    msg.channel.typing_error = _http_exc(discord.Forbidden, 403)
 
     with caplog.at_level(logging.WARNING, logger="rosetta.chat.cog"):
         await cog.on_message(msg)  # type: ignore[arg-type]
@@ -395,16 +409,14 @@ async def test_run_errors_busy_already_handled_unavailable_unattached_and_unexpe
     assert [c for c, _ in msg_busy.preview.edits] == [BUSY_REPLY]
     _assert_no_mentions(msg_busy.preview.edits[0][1])
 
-    # 3. AlreadyHandled -> deletes placeholder.
+    # 3. AlreadyHandled -> says nothing.
     async def raise_dup(_req: RunRequest) -> _FakeHandle:
         raise AlreadyHandled
 
     cog.attach(_FakeRuns(raise_dup))  # type: ignore[arg-type]
     msg_dup = _make_message(message_id=3)
     await cog.on_message(msg_dup)  # type: ignore[arg-type]
-    assert msg_dup.preview is not None
-    assert msg_dup.preview.deleted is True
-    assert msg_dup.preview.edits == []
+    assert msg_dup.preview is None
 
     # 4. Unavailable.
     async def raise_unavail(_req: RunRequest) -> _FakeHandle:
@@ -417,14 +429,13 @@ async def test_run_errors_busy_already_handled_unavailable_unattached_and_unexpe
     assert [c for c, _ in msg_unavail.preview.edits] == [UNAVAILABLE_REPLY]
     _assert_no_mentions(msg_unavail.preview.edits[0][1])
 
-    # 5. Unexpected error + edit failure does not raise out of listener.
+    # 5. Unexpected error + send failure does not raise out of listener.
     async def raise_boom(_req: RunRequest) -> _FakeHandle:
         raise RuntimeError("surprise")
 
     cog.attach(_FakeRuns(raise_boom))  # type: ignore[arg-type]
     msg_boom = _make_message(message_id=5)
-    msg_boom.preview = _FakePreview(id=5005, channel=msg_boom.channel)
-    msg_boom.preview.edit_error = _http_exc(discord.HTTPException, 500)
+    msg_boom.channel.send_error = _http_exc(discord.HTTPException, 500)
     await cog.on_message(msg_boom)  # type: ignore[arg-type]
 
 
@@ -440,8 +451,7 @@ async def test_render_rejected_cancels_and_finishes() -> None:
     cog.attach(_FakeRuns(start))  # type: ignore[arg-type]
 
     msg = _make_message(message_id=601)
-    msg.preview = _FakePreview(id=5601, channel=msg.channel)
-    msg.preview.edit_error = _http_exc(discord.NotFound, 404)
+    msg.channel.send_error = _http_exc(discord.NotFound, 404)
 
     await cog.on_message(msg)  # type: ignore[arg-type]
     assert handle.order == ["cancel", "finish"]
@@ -460,8 +470,7 @@ async def test_network_failure_while_reporting_an_error_still_finishes() -> None
     cog = ChatCog(_FakeBot(), _FakePolicyStore(allowed=True), edit_interval=0.0)  # type: ignore[arg-type]
     cog.attach(_FakeRuns(start))  # type: ignore[arg-type]
     msg = _make_message(message_id=603)
-    msg.preview = _FakePreview(id=5603, channel=msg.channel)
-    msg.preview.edit_error = OSError("network is down")
+    msg.channel.send_error = OSError("network is down")
 
     await cog.on_message(msg)  # type: ignore[arg-type]
 
@@ -572,21 +581,22 @@ async def test_shutdown_mid_render_calls_neither_cancel_nor_finish_and_ignores_n
     # Messages arriving after aclose are ignored.
     after_msg = _make_message(message_id=802)
     await cog.on_message(after_msg)  # type: ignore[arg-type]
-    assert after_msg.replies == []
+    assert after_msg.preview is None
     assert len(runs.requests) == 1
 
 
-async def test_on_recovered_waits_for_ready_fetches_channel_and_renders() -> None:
+async def _answers(path: Path, record: PendingRun) -> Answers:
+    store = PendingStore(path / "pending.json")
+    await store.add(record)
+    return Answers(store)
+
+
+async def test_on_recovered_waits_for_ready_fetches_channel_and_renders(
+    tmp_path: Path,
+) -> None:
     bot = _FakeBot()
     bot.ready.clear()
     policies = _FakePolicyStore(allowed=True)
-    cog = ChatCog(
-        bot,  # type: ignore[arg-type]
-        policies,  # type: ignore[arg-type]
-        edit_interval=0.0,
-        recovery_retry_delay=0.01,
-        recovery_max_attempts=3,
-    )
 
     thread_channel = _FakeChannel(id=9001, parent=_FakeChannel(id=20))
     # First fetch fails transiently (503), second succeeds with the thread channel.
@@ -598,6 +608,14 @@ async def test_on_recovered_waits_for_ready_fetches_channel_and_renders() -> Non
         preview_id=9901,
         run_id="run_rec",
         created_at=100.0,
+    )
+    cog = ChatCog(
+        bot,  # type: ignore[arg-type]
+        policies,  # type: ignore[arg-type]
+        await _answers(tmp_path, record),
+        edit_interval=0.0,
+        recovery_retry_delay=0.01,
+        recovery_max_attempts=3,
     )
     handle = _FakeHandle([Completed(text="recovered reply")], run_id="run_rec")
 
@@ -659,11 +677,11 @@ async def test_on_recovered_exhausted_transient_errors_finishes() -> None:
     assert handle.cancelled is False
 
 
-async def test_on_recovered_uses_cached_channel_and_handles_render_rejected() -> None:
+async def test_on_recovered_uses_cached_channel_and_handles_render_rejected(
+    tmp_path: Path,
+) -> None:
     bot = _FakeBot()
     policies = _FakePolicyStore(allowed=True)
-    cog = ChatCog(bot, policies, edit_interval=0.0)  # type: ignore[arg-type]
-
     cached = _FakeChannel(id=3001)
     preview = cached.get_partial_message(3999)
     preview.edit_error = _http_exc(discord.NotFound, 404)
@@ -671,6 +689,8 @@ async def test_on_recovered_uses_cached_channel_and_handles_render_rejected() ->
 
     handle = _FakeHandle([Completed(text="lost preview")], run_id="run_rej")
     record = PendingRun(3, 3001, 3999, "run_rej", 100.0)
+    answers = await _answers(tmp_path, record)
+    cog = ChatCog(bot, policies, answers, edit_interval=0.0)  # type: ignore[arg-type]
     await cog.on_recovered(record, handle)  # type: ignore[arg-type]
 
     assert bot.fetch_calls == []
@@ -741,3 +761,62 @@ async def test_only_the_bot_owner_can_reset() -> None:
     assert runs.requests == []
     assert message.preview is not None
     assert [text for text, _ in message.preview.edits] == [RESET_OWNER_ONLY_REPLY]
+
+
+async def test_recovered_run_without_an_answer_yet_replies_to_the_member(
+    tmp_path: Path,
+) -> None:
+    bot, channel = _FakeBot(), _FakeChannel(id=3001)
+    bot.cached_channels[3001] = channel
+    record = PendingRun(4, 3001, None, "run_new", 100.0)
+    answers = await _answers(tmp_path, record)
+    cog = ChatCog(bot, _FakePolicyStore(), answers, edit_interval=0.0)  # type: ignore[arg-type]
+
+    await cog.on_recovered(record, _FakeHandle())  # type: ignore[arg-type]
+
+    assert channel.typed == 1
+    assert [c for c, _ in channel.answers[4][0].edits] == ["hello"]
+
+
+async def test_typing_is_kept_up_until_the_answer_appears() -> None:
+    message = _make_message()
+    channel = message.channel
+    typed_at_answer = 0
+
+    async def stream() -> AsyncIterator[RunEvent]:
+        nonlocal typed_at_answer
+        while channel.typed < 3:
+            await asyncio.sleep(0.005)
+        assert message.preview is None
+        yield TextPreview("m1", "hi")
+        while message.preview is None:
+            await asyncio.sleep(0.005)
+        typed_at_answer = channel.typed
+        await asyncio.sleep(0.05)
+        yield Completed("hi there")
+
+    async def start(_req: RunRequest) -> _FakeHandle:
+        return _FakeHandle(stream_factory=stream)
+
+    cog = ChatCog(  # type: ignore[arg-type]
+        _FakeBot(),  # type: ignore[arg-type]
+        _FakePolicyStore(),  # type: ignore[arg-type]
+        edit_interval=0.0,
+        typing_interval=0.01,
+    )
+    cog.attach(_FakeRuns(start))  # type: ignore[arg-type]
+    await asyncio.wait_for(cog.on_message(message), 2)  # type: ignore[arg-type]
+
+    assert channel.typed == typed_at_answer
+    assert message.preview is not None
+    assert [c for c, _ in message.preview.edits] == ["hi", "hi there"]
+
+
+async def test_failing_typing_indicator_does_not_stop_the_answer() -> None:
+    message = _make_message()
+    message.channel.typing_error = OSError("network is down")
+    cog = ChatCog(_FakeBot(), _FakePolicyStore(), edit_interval=0.0)  # type: ignore[arg-type]
+    cog.attach(_FakeRuns())  # type: ignore[arg-type]
+    await cog.on_message(message)  # type: ignore[arg-type]
+    assert message.preview is not None
+    assert message.preview.edits[-1][0] == "hello"

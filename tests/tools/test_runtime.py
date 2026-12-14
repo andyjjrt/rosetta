@@ -10,7 +10,13 @@ import pytest
 
 from rosetta.tools.runtime import McpRuntime, McpRuntimeError
 from rosetta.tools.server import build_server
-from tests.tools.fakes import FakeMusicService, FakeMygoService, make_mcp_settings
+from tests.tools.fakes import (
+    FakeImageViewer,
+    FakeMusicService,
+    FakeMygoService,
+    FakeWorkspaceFiles,
+    make_mcp_settings,
+)
 
 
 @pytest.mark.anyio
@@ -21,7 +27,9 @@ async def test_runtime_port_already_taken_raises_and_leaks_no_task() -> None:
     taken_port = blocker.getsockname()[1]
 
     failures: list[Exception] = []
-    server = build_server(FakeMusicService(), FakeMygoService())  # type: ignore[arg-type]
+    server = build_server(
+        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+    )  # type: ignore[arg-type]
     runtime = McpRuntime(server, make_mcp_settings(port=taken_port), failures.append)
 
     try:
@@ -43,7 +51,9 @@ async def test_runtime_port_already_taken_raises_and_leaks_no_task() -> None:
 @pytest.mark.anyio
 async def test_runtime_aclose_is_idempotent_and_never_calls_on_failure() -> None:
     failures: list[Exception] = []
-    server = build_server(FakeMusicService(), FakeMygoService())  # type: ignore[arg-type]
+    server = build_server(
+        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+    )  # type: ignore[arg-type]
     runtime = McpRuntime(server, make_mcp_settings(port=0), failures.append)
 
     await runtime.start()
@@ -57,7 +67,9 @@ async def test_runtime_aclose_is_idempotent_and_never_calls_on_failure() -> None
 @pytest.mark.anyio
 async def test_runtime_calls_on_failure_once_when_server_dies_unexpectedly() -> None:
     failures: list[Exception] = []
-    server = build_server(FakeMusicService(), FakeMygoService())  # type: ignore[arg-type]
+    server = build_server(
+        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+    )  # type: ignore[arg-type]
     runtime = McpRuntime(server, make_mcp_settings(port=0), failures.append)
 
     await runtime.start()
@@ -82,7 +94,9 @@ async def test_runtime_calls_on_failure_once_when_server_dies_unexpectedly() -> 
 async def test_runtime_leaves_signal_handlers_to_the_bot() -> None:
     watched = (signal.SIGINT, signal.SIGTERM)
     before = [signal.getsignal(number) for number in watched]
-    server = build_server(FakeMusicService(), FakeMygoService())  # type: ignore[arg-type]
+    server = build_server(
+        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+    )  # type: ignore[arg-type]
     runtime = McpRuntime(server, make_mcp_settings(port=0), lambda _exc: None)
 
     await runtime.start()

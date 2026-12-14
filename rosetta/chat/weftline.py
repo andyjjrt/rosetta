@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import re
 import time
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -19,16 +21,19 @@ from rosetta.chat.events import (
     Failed,
     RunEvent,
     TextPreview,
+    ToolFinished,
     ToolStarted,
 )
 from rosetta.chat.pending import PendingRun, PendingStore
 
 logger = logging.getLogger(__name__)
 
+# Weftline stores a subscription with its filter and refuses the same name with
+# another filter, which stops the bot. Change the name whenever the filter changes.
 SUBSCRIPTION = "replies"
 SUBSCRIPTION_FILTER: dict[str, Any] = {
     "origin": "self",
-    "types": ["run.*", "message.*", "tool.started"],
+    "types": ["run.*", "message.*", "tool.*"],
 }
 SOFTWARE = "rosetta"
 
@@ -43,7 +48,6 @@ type _TerminalEvent = Completed | Failed | Cancelled
 class RunRequest:
     message_id: int
     channel_id: int
-    preview_id: int
     session: str
     text: str
     context: dict[str, str]
@@ -67,7 +71,23 @@ class _ActivePreview:
     message_id: str
 
 
-type _QueueItem = _ActivePreview | TextPreview | ToolStarted
+type _QueueItem = _ActivePreview | TextPreview | ToolStarted | ToolFinished
+
+
+def _refusal_code(text: Any) -> str | None:
+    """Return the code of a result like {"ok": false, "code": "not_playing"}."""
+    if not isinstance(text, str):
+        return None
+    try:
+        result = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(result, dict) or result.get("ok") is not False:
+        return None
+    code = result.get("code")
+    if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,40}", code):
+        return code
+    return "refused"
 
 
 class _RunState:
@@ -82,6 +102,7 @@ class _RunState:
         self._last_completed_text: str | None = None
         self._last_cursor: int | None = None
         self._terminal: _TerminalEvent | None = None
+        self._tool_starts: dict[str, float] = {}
         self._wakeup = asyncio.Event()
 
     @property
@@ -120,6 +141,7 @@ class _RunState:
             return
         self._terminal = event
         self._wakeup.set()
+        logger.info("Run %s: %s", self.run_id, type(event).__name__.lower())
 
     def fail(self) -> None:
         self._set_terminal(Failed())
@@ -196,10 +218,28 @@ class _RunState:
             return
 
         if event_type == "tool.started":
-            tool_name = data.get("tool")
-            if not isinstance(tool_name, str) or not tool_name:
-                return
-            self._enqueue(ToolStarted(name=tool_name))
+            call_id, tool = str(data.get("call_id")), str(data.get("tool"))
+            self._tool_starts[call_id] = time.monotonic()
+            logger.info("Run %s: tool %s started", self.run_id, tool)
+            self._enqueue(ToolStarted(call_id=call_id, tool=tool))
+            self._wakeup.set()
+            return
+
+        if event_type == "tool.completed":
+            # Only the outcome: arguments and results can hold what members wrote.
+            call_id, outcome = str(data.get("call_id")), str(data.get("outcome"))
+            refusal = _refusal_code(data.get("text"))
+            started = self._tool_starts.pop(call_id, None)
+            logger.info(
+                "Run %s: tool %s ended: %s%s",
+                self.run_id,
+                data.get("tool"),
+                outcome if refusal is None else f"{outcome}, {refusal}",
+                "" if started is None else f" ({time.monotonic() - started:.1f}s)",
+            )
+            self._enqueue(
+                ToolFinished(call_id=call_id, ok=outcome == "ok" and refusal is None)
+            )
             self._wakeup.set()
             return
 
@@ -710,7 +750,7 @@ class WeftlineRuns:
                 PendingRun(
                     message_id=request.message_id,
                     channel_id=request.channel_id,
-                    preview_id=request.preview_id,
+                    preview_id=None,
                     run_id=None,
                     created_at=self._clock(),
                 )
@@ -736,6 +776,7 @@ class WeftlineRuns:
                 await self._pending.remove(request.message_id)
             raise
 
+        logger.info("Run %s: started for message %s", run_id, request.message_id)
         self._current_process_messages.add(request.message_id)
         state = self._attach_run(run_id)
         await self._pending.set_run_id(request.message_id, run_id)

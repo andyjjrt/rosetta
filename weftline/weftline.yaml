@@ -7,6 +7,9 @@ models:
     base_url: ${LLM_BASE_URL}
     api_key: ${LLM_API_KEY}
     model: ${LLM_DEFAULT_MODEL}
+    # Lets the model see images that tools return. Set it to false if
+    # LLM_DEFAULT_MODEL accepts only text.
+    vision: true
 
 plugins:
   discord:
@@ -19,12 +22,24 @@ tools:
     # The trailing slash matters: the MCP endpoint is a subtree.
     url: ${ROSETTA_MCP_URL:-http://rosetta:8004/mcp/}
     token: ${MCP_BEARER_TOKEN}
+  # Serves the folders in skills/ as instructions that the model reads when needed.
+  skills:
+    url: ${SKILLS_MCP_URL:-http://skills:8002/mcp}
+  # Optional: without this server the agent only lacks the workspace tools.
+  workspace:
+    url: ${WORKSPACE_MCP_URL:-http://workspace:8001/mcp}
+    token: ${WORKSPACE_TOKEN:-}
+  # Optional, like the workspace: a web browser.
+  browser:
+    url: ${BROWSER_MCP_URL:-http://browser:8005/mcp}
 
 agents:
   rosetta-bot:
     model: main
     prompt: prompts/discord-bot.md
     tools:
+      skills.view:
+        replay: safe
       rosetta.music_search:
         replay: safe
       rosetta.music_play:
@@ -66,7 +81,81 @@ agents:
           guild_id: discord.guild_id
           channel_id: discord.channel_id
           message_id: discord.message_id
+      rosetta.image_view:
+        replay: safe
+        timeout: 60s
+        bind:
+          guild_id: discord.guild_id
+          channel_id: discord.channel_id
+      rosetta.workspace_upload:
+        replay: safe
+        timeout: 120s
+        bind:
+          guild_id: discord.guild_id
+          channel_id: discord.channel_id
+      rosetta.workspace_send:
+        replay: unsafe
+        timeout: 120s
+        bind:
+          guild_id: discord.guild_id
+          channel_id: discord.channel_id
+          message_id: discord.message_id
+      workspace.run:
+        replay: unsafe
+        # Longer than the longest command (300s) plus the wait for a free VM (30s).
+        timeout: 340s
+        bind:
+          session_id: core.session_id
+      workspace.view:
+        replay: safe
+        # Longer than a view in workspace-slim (60s) plus its wait for a slot (30s).
+        timeout: 100s
+        bind:
+          session_id: core.session_id
+      workspace.import:
+        replay: safe
+        timeout: 180s
+        bind:
+          session_id: core.session_id
+      workspace.export:
+        replay: safe
+        timeout: 180s
+        bind:
+          session_id: core.session_id
+      browser.open:
+        replay: unsafe
+        timeout: 150s
+        bind:
+          session_id: core.session_id
+      browser.snapshot:
+        replay: safe
+        timeout: 150s
+        bind:
+          session_id: core.session_id
+      browser.click:
+        replay: unsafe
+        timeout: 150s
+        bind:
+          session_id: core.session_id
+      browser.type:
+        replay: unsafe
+        timeout: 150s
+        bind:
+          session_id: core.session_id
+      browser.scroll:
+        replay: unsafe
+        timeout: 150s
+        bind:
+          session_id: core.session_id
+      browser.screenshot:
+        replay: safe
+        timeout: 150s
+        bind:
+          session_id: core.session_id
 
 limits:
   llm:
     concurrency: 3
+  tools:
+    browser:
+      concurrency: 2

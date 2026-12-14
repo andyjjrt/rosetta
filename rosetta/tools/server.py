@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import re
 from typing import TYPE_CHECKING, Annotated, Literal
@@ -9,8 +11,11 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ImageContent, TextContent
 from pydantic import Field
 
+from rosetta.attachments import ATTACHMENT_ID_PATTERN
+from rosetta.images import ImageFailure
 from rosetta.music.models import (
     ActionResult,
     Failure,
@@ -21,10 +26,18 @@ from rosetta.music.models import (
     SkipResult,
 )
 from rosetta.mygo.service import MygoFailure, SceneResult, SendResult
+from rosetta.workspace import (
+    FILE_ID_PATTERN,
+    FileSent,
+    FileUploaded,
+    WorkspaceFailure,
+)
 
 if TYPE_CHECKING:
+    from rosetta.images import ImageViewer
     from rosetta.music.service import MusicService
     from rosetta.mygo.service import MygoService
+    from rosetta.workspace import WorkspaceFiles
 
 logger = logging.getLogger(__name__)
 
@@ -89,8 +102,13 @@ def _validate_non_blank(value: str, name: str, max_length: int) -> str:
     return value
 
 
-def build_server(music: MusicService, mygo: MygoService) -> FastMCP:
-    """Create the stateless JSON-HTTP FastMCP server with all 9 Rosetta tools."""
+def build_server(
+    music: MusicService,
+    mygo: MygoService,
+    workspace: WorkspaceFiles,
+    images: ImageViewer,
+) -> FastMCP:
+    """Create the stateless JSON-HTTP FastMCP server with all Rosetta tools."""
     mcp = FastMCP(
         name="rosetta",
         stateless_http=True,
@@ -268,7 +286,7 @@ def build_server(music: MusicService, mygo: MygoService) -> FastMCP:
 
     @mcp.tool(
         name="mygo_send",
-        description="Render a MyGO scene segment as a GIF and send it as a reply in the Discord channel.",
+        description="Render a MyGO scene segment as a GIF and attach it to your answer in Discord.",
     )
     async def mygo_send(
         segment_id: Annotated[
@@ -293,6 +311,100 @@ def build_server(music: MusicService, mygo: MygoService) -> FastMCP:
             )
         except Exception:
             logger.exception("Unexpected error in tool mygo_send")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="image_view",
+        description="Look at a picture that was attached in this channel (PNG, JPEG, WebP, or GIF). Of an animation you get several frames in one grid.",
+        structured_output=False,
+    )
+    async def image_view(
+        attachment_id: Annotated[
+            str,
+            Field(
+                pattern=ATTACHMENT_ID_PATTERN,
+                description="ID from the attachments list of a message (att_...).",
+            ),
+        ],
+        guild_id: _GuildId,
+        channel_id: _ChannelId,
+    ) -> list[TextContent | ImageContent]:
+        gid = _parse_discord_id(guild_id, "guild_id")
+        cid = _parse_discord_id(channel_id, "channel_id")
+        try:
+            result = await images.view(
+                guild_id=gid, channel_id=cid, attachment_id=attachment_id
+            )
+        except Exception:
+            logger.exception("Unexpected error in tool image_view")
+            raise ToolError("An internal error occurred.") from None
+        if isinstance(result, ImageFailure):
+            return [TextContent(type="text", text=result.model_dump_json())]
+        info: dict[str, object] = {"ok": True}
+        if result.frames > 1:
+            info["note"] = (
+                f"An animation: {result.frames} frames in order, "
+                "left to right, then top to bottom."
+            )
+        return [
+            TextContent(type="text", text=json.dumps(info)),
+            ImageContent(
+                type="image",
+                data=base64.b64encode(result.data).decode("ascii"),
+                mimeType=result.mime_type,
+            ),
+        ]
+
+    @mcp.tool(
+        name="workspace_upload",
+        description="Make a file that a member attached in this channel available to the workspace. Returns a file_id for the workspace import tool.",
+    )
+    async def workspace_upload(
+        attachment_id: Annotated[
+            str,
+            Field(
+                pattern=ATTACHMENT_ID_PATTERN,
+                description="ID from the attachments list of a message (att_...).",
+            ),
+        ],
+        guild_id: _GuildId,
+        channel_id: _ChannelId,
+    ) -> FileUploaded | WorkspaceFailure:
+        gid = _parse_discord_id(guild_id, "guild_id")
+        cid = _parse_discord_id(channel_id, "channel_id")
+        try:
+            return await workspace.upload(
+                guild_id=gid, channel_id=cid, attachment_id=attachment_id
+            )
+        except Exception:
+            logger.exception("Unexpected error in tool workspace_upload")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="workspace_send",
+        description="Post a file exported from the workspace, such as a chart or a document, by attaching it to your answer in Discord.",
+    )
+    async def workspace_send(
+        file_id: Annotated[
+            str,
+            Field(
+                pattern=FILE_ID_PATTERN,
+                description="The file_id returned by the workspace export tool.",
+            ),
+        ],
+        guild_id: _GuildId,
+        channel_id: _ChannelId,
+        message_id: _MessageId,
+    ) -> FileSent | WorkspaceFailure:
+        gid = _parse_discord_id(guild_id, "guild_id")
+        cid = _parse_discord_id(channel_id, "channel_id")
+        mid = _parse_discord_id(message_id, "message_id")
+        try:
+            return await workspace.send(
+                guild_id=gid, channel_id=cid, message_id=mid, file_id=file_id
+            )
+        except Exception:
+            logger.exception("Unexpected error in tool workspace_send")
             raise ToolError("An internal error occurred.") from None
 
     return mcp

@@ -10,8 +10,10 @@ from mcp.server.fastmcp.exceptions import ToolError
 from rosetta.music.models import ErrorCode, LoopMode
 from rosetta.tools.server import build_server
 from tests.tools.fakes import (
+    FakeImageViewer,
     FakeMusicService,
     FakeMygoService,
+    FakeWorkspaceFiles,
     make_not_playing_failure,
 )
 
@@ -36,7 +38,7 @@ async def _call(server: Any, name: str, arguments: dict[str, Any]) -> Any:
 async def test_invalid_discord_ids_rejected_before_calling_service(bad_id: str) -> None:
     music = FakeMusicService()
     mygo = FakeMygoService()
-    server = build_server(music, mygo)  # type: ignore[arg-type]
+    server = build_server(music, mygo, FakeWorkspaceFiles(), FakeImageViewer())  # type: ignore[arg-type]
 
     with pytest.raises(ToolError):
         await _call(
@@ -70,7 +72,7 @@ async def test_invalid_discord_ids_rejected_before_calling_service(bad_id: str) 
 async def test_limit_keyword_url_text_loop_and_resolution_validation() -> None:
     music = FakeMusicService()
     mygo = FakeMygoService()
-    server = build_server(music, mygo)  # type: ignore[arg-type]
+    server = build_server(music, mygo, FakeWorkspaceFiles(), FakeImageViewer())  # type: ignore[arg-type]
 
     # limit bounds: 0 and 26 rejected; 1 and 25 accepted
     for bad_limit in (0, 26, -5):
@@ -147,7 +149,7 @@ async def test_limit_keyword_url_text_loop_and_resolution_validation() -> None:
 async def test_service_failure_returned_unchanged_and_exceptions_redacted() -> None:
     music = FakeMusicService()
     mygo = FakeMygoService()
-    server = build_server(music, mygo)  # type: ignore[arg-type]
+    server = build_server(music, mygo, FakeWorkspaceFiles(), FakeImageViewer())  # type: ignore[arg-type]
 
     # Business Failure model is returned unchanged (not raised as ToolError).
     music.failure = make_not_playing_failure()

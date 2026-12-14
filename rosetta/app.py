@@ -12,16 +12,19 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from rosetta.answers import Answers
 from rosetta.chat.cog import ChatCog
 from rosetta.chat.pending import PendingStore
 from rosetta.chat.weftline import WeftlineRuns
 from rosetta.config import Settings
+from rosetta.images import ImageViewer
 from rosetta.music.service import MusicService
 from rosetta.mygo.service import MygoService
 from rosetta.settings.cog import SettingsCog
 from rosetta.settings.policy import GuildPolicyStore
 from rosetta.tools.runtime import McpRuntime
 from rosetta.tools.server import build_server
+from rosetta.workspace import WorkspaceFiles
 
 logger = logging.getLogger(__name__)
 
@@ -123,11 +126,19 @@ class RosettaBot(commands.Bot):
         self._register("music", music)
         await self._start(music.start, "music", music)
 
-        mygo = self._mygo_factory(self, self.settings.mygo.DIR)
+        # Shared, so that files from the tools land on the answer of the chat cog.
+        pending = self._pending_factory(self.settings.data.pending_runs_path)
+        answers = Answers(pending)
+        mygo = self._mygo_factory(self, self.settings.mygo.DIR, answers)
         self._register("mygo", mygo)
 
         mcp = self._mcp_factory(
-            self._server_factory(music, mygo),
+            self._server_factory(
+                music,
+                mygo,
+                WorkspaceFiles(self, self.settings.workspace, answers),
+                ImageViewer(self),
+            ),
             self.settings.mcp,
             self._on_fatal_mcp,
         )
@@ -135,8 +146,7 @@ class RosettaBot(commands.Bot):
         await self._start(mcp.start, "mcp", mcp)
 
         policies = self._policy_factory(self.settings.data.policies_path)
-        pending = self._pending_factory(self.settings.data.pending_runs_path)
-        chat_cog = self._chat_cog_factory(self, policies)
+        chat_cog = self._chat_cog_factory(self, policies, answers)
         weftline = self._weftline_factory(
             url=self.settings.weftline.URL,
             token=self.settings.weftline.TOKEN.get_secret_value(),

@@ -18,6 +18,7 @@ _CONFIG_PREFIXES = (
     "MUSIC_",
     "MYGO_",
     "DATA_",
+    "WORKSPACE_",
 )
 
 _VALID_BOT_TOKEN = "bot-secret-token-value-123456"
@@ -347,3 +348,13 @@ def test_load_settings_from_env_file_with_env_override(
     settings = load_settings(env_file=env_file)
     assert settings.music.VOLUME == 55
     assert settings.bot.TOKEN.get_secret_value() == _VALID_BOT_TOKEN
+
+
+def test_workspace_settings(valid_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = load_settings(env_file=None).workspace
+    assert workspace.URL == "http://127.0.0.1:18001"
+    assert workspace.FILES_TOKEN is None
+
+    monkeypatch.setenv("WORKSPACE_URL", "ftp://workspace")
+    with pytest.raises(ConfigError, match="WORKSPACE_URL: scheme must be http"):
+        load_settings(env_file=None)

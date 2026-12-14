@@ -17,6 +17,7 @@ from rosetta.chat.events import (
     Failed,
     RunEvent,
     TextPreview,
+    ToolFinished,
     ToolStarted,
 )
 from rosetta.chat.render import (
@@ -25,7 +26,6 @@ from rosetta.chat.render import (
     EMPTY_REPLY,
     FAILED_REPLY,
     FINAL_CHUNK_LIMIT,
-    PLACEHOLDER,
     RenderRejected,
     render,
     split_message,
@@ -152,10 +152,6 @@ class PlainAsyncIterable:
         return _Iter()
 
 
-async def test_placeholder_constant_is_ellipsis() -> None:
-    assert PLACEHOLDER == "…"
-
-
 async def test_throttling_newest_state_wins_and_final_not_delayed() -> None:
     preview = FakePreview()
     stream = ControlledStream(
@@ -202,35 +198,53 @@ async def test_throttled_preview_flushes_newest_after_interval() -> None:
     assert stream.close_calls == 1
 
 
-async def test_tool_activity_markdown_safe_truncated_and_overridden_by_text() -> None:
-    long_tool = "rosetta__music_play_*bold*_`code`_" + "x" * 100
+async def test_steps_are_shown_until_the_model_writes_again() -> None:
     preview = FakePreview()
     stream = ControlledStream(
         [
-            ToolStarted(long_tool),
-            0.01,
-            TextPreview("m1", "Now answering"),
-            0.03,
-            ToolStarted("ignored_after_text"),
-            0.03,
-            TextPreview("m2", "Replaced by new message_id"),
-            0.03,
-            Completed("Replaced by new message_id"),
+            ToolStarted("c0", "skills.view"),
+            0.02,
+            ToolFinished("c0", True),
+            0.02,
+            ToolStarted("c1", "rosetta.mygo_search"),
+            0.02,
+            ToolFinished("c1", True),
+            0.02,
+            TextPreview("m1", "Found it"),
+            0.02,
+            ToolStarted("c2", "rosetta.mygo_send"),
+            0.02,
+            ToolFinished("c2", False),
+            0.02,
+            TextPreview("m2", "Sorry"),
+            0.02,
+            Completed("Sorry, no."),
         ]
     )
 
-    await render(preview, stream, edit_interval=0.02)
+    await render(preview, stream, edit_interval=0.001)
 
-    assert len(preview.edits) == 3
-    tool_edit = preview.edits[0].content
-    assert tool_edit.startswith("Using tool: ")
-    # Original name was truncated to 80 chars before escaping, and markdown was escaped.
-    assert "\\_" in tool_edit
-    assert "\\*" in tool_edit
-    assert "\\`" in tool_edit
-    assert "x" * 80 not in tool_edit
-    assert preview.edits[1].content == "Now answering"
-    assert preview.edits[2].content == "Replaced by new message_id"
+    assert [edit.content for edit in preview.edits] == [
+        "-# 🔎 Looking for the scene…",
+        "-# 🔎 Looking for the scene ✓",
+        "Found it",
+        "Found it\n\n-# 🔎 Looking for the scene ✓\n-# 🎞️ Making the GIF…",
+        "Found it\n\n-# 🔎 Looking for the scene ✓\n-# 🎞️ Making the GIF ✗",
+        "Sorry",
+        "Sorry, no.",
+    ]
+
+
+async def test_steps_stay_within_the_message_limit() -> None:
+    preview = FakePreview()
+    calls = [ToolStarted(f"c{n}", "unknown.tool") for n in range(50)]
+    stream = ControlledStream(
+        [TextPreview("m1", "A" * 3000), *calls, 0.02, Completed("done")]
+    )
+    await render(preview, stream, edit_interval=0.001)
+    assert len(preview.edits[0].content) == DISCORD_MESSAGE_LIMIT
+    assert preview.edits[0].content.count("Using a tool") == 6
+    assert preview.edits[-1].content == "done"
 
 
 async def test_preview_over_discord_limit_shows_tail() -> None:

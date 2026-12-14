@@ -10,9 +10,9 @@ The new bot is not a drop-in replacement for the old one. The chat agent moved t
 - `/settings` is the only slash command. It works in servers only, and only for the bot's owner.
 - Kubernetes node discovery is removed. List every audio node in `GOLALINK_URLS`.
 - Volume normalization is removed. `MUSIC_VOLUME` sets the player volume, default 20.
-- MCP is always enabled. The bot serves nine tools to Weftline.
+- MCP is always enabled. The bot serves twelve tools to Weftline.
 - Discord application emojis are no longer used.
-- The production Compose file has three services: `rosetta`, `weftline`, and `golalink`. It publishes no ports.
+- The production Compose file has four services, `rosetta`, `weftline`, `skills`, and `golalink`, and optional ones for running code and browsing. It publishes no ports.
 
 ## Environment variables
 

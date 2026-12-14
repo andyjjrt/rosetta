@@ -15,7 +15,15 @@ class TextPreview:
 
 @dataclass(frozen=True, slots=True)
 class ToolStarted:
-    name: str
+    call_id: str
+    tool: str
+
+
+@dataclass(frozen=True, slots=True)
+class ToolFinished:
+    call_id: str
+    # False also when the tool worked but answered that it could not do it.
+    ok: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,4 +43,6 @@ class Cancelled:
     pass
 
 
-type RunEvent = TextPreview | ToolStarted | Completed | Failed | Cancelled
+type RunEvent = (
+    TextPreview | ToolStarted | ToolFinished | Completed | Failed | Cancelled
+)

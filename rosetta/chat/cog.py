@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Coroutine
+from collections.abc import AsyncIterator, Coroutine
 from typing import Any, Final
 
 import discord
 from discord.ext import commands
 
+from rosetta.answers import Answer, Answers
 from rosetta.chat.message import parse_message
 from rosetta.chat.pending import PendingRun
 from rosetta.chat.render import (
     DISCORD_ERRORS,
     FAILED_REPLY,
-    PLACEHOLDER,
     RenderRejected,
     error_label,
     render,
@@ -69,14 +70,19 @@ class ChatCog(commands.Cog):
         self,
         bot: commands.Bot,
         policies: GuildPolicyStore,
+        answers: Answers | None = None,
         *,
         edit_interval: float = 1.0,
+        typing_interval: float = 8.0,
         recovery_retry_delay: float = 1.0,
         recovery_max_attempts: int = 3,
     ) -> None:
         self._bot = bot
         self._policies = policies
+        self._answers = answers or Answers()
         self._edit_interval = edit_interval
+        # Discord shows the indicator for 10 seconds.
+        self._typing_interval = typing_interval
         self._recovery_retry_delay = recovery_retry_delay
         self._recovery_max_attempts = max(1, recovery_max_attempts)
         self._runs: WeftlineRuns | None = None
@@ -133,66 +139,87 @@ class ChatCog(commands.Cog):
         if not await self._policies.allows(parsed.guild_id, parsed.policy_channel_id):
             return
 
-        try:
-            preview = await message.reply(
-                PLACEHOLDER,
-                mention_author=False,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except DISCORD_ERRORS as exc:
-            logger.warning(
-                "Failed to send placeholder reply (channel_id=%s): %s",
-                parsed.channel_id,
-                error_label(exc),
-            )
-            return
-
+        answer = self._answers.open(message.channel, parsed.message_id)
         if self._runs is None:
             logger.warning(
                 "Weftline client not attached; refusing message_id=%s",
                 parsed.message_id,
             )
-            await self._safe_edit(preview, UNAVAILABLE_REPLY)
+            await self._say(answer, UNAVAILABLE_REPLY)
             return
 
         if parsed.text.casefold().strip(" .!。！") in RESET_WORDS:
-            await self._safe_edit(
-                preview, await self._reset(message.author, parsed.session)
-            )
+            await self._say(answer, await self._reset(message.author, parsed.session))
             return
 
         request = RunRequest(
             message_id=parsed.message_id,
             channel_id=parsed.channel_id,
-            preview_id=preview.id,
             session=parsed.session,
             text=parsed.text,
             context=parsed.context,
             metadata=parsed.metadata,
         )
 
+        # Without permission to write here, a run would act but could not answer.
+        if not await self._type(message.channel):
+            return
+        async with self._typing(answer):
+            handle = await self._start_run(self._runs, request, answer)
+            if handle is not None:
+                await self._render_and_finish(answer, handle)
+
+    async def _start_run(
+        self, runs: WeftlineRuns, request: RunRequest, answer: Answer
+    ) -> RunHandle | None:
+        """Start the run, or tell the member why there is none."""
         try:
-            handle = await self._runs.run(request)
+            return await runs.run(request)
         except Busy:
-            await self._safe_edit(preview, BUSY_REPLY)
-            return
+            await self._say(answer, BUSY_REPLY)
         except AlreadyHandled:
-            await self._safe_delete(preview)
-            return
+            pass
         except Unavailable:
-            logger.warning("Weftline unavailable for message_id=%s", parsed.message_id)
-            await self._safe_edit(preview, UNAVAILABLE_REPLY)
-            return
-        except asyncio.CancelledError:
-            raise
+            logger.warning("Weftline unavailable for message_id=%s", request.message_id)
+            await self._say(answer, UNAVAILABLE_REPLY)
         except Exception:
             logger.exception(
-                "Unexpected error starting run for message_id=%s", parsed.message_id
+                "Unexpected error starting run for message_id=%s", request.message_id
             )
-            await self._safe_edit(preview, UNAVAILABLE_REPLY)
-            return
+            await self._say(answer, UNAVAILABLE_REPLY)
+        return None
 
-        await self._render_and_finish(preview, handle)
+    async def _type(self, channel: Any) -> bool:
+        """Show the typing indicator. Return False if the bot may not write here."""
+        try:
+            await channel.typing()
+        except discord.Forbidden as exc:
+            logger.warning(
+                "May not write in channel_id=%s: %s", channel.id, error_label(exc)
+            )
+            return False
+        except DISCORD_ERRORS as exc:
+            logger.debug("Typing indicator failed: %s", error_label(exc))
+        return True
+
+    @contextlib.asynccontextmanager
+    async def _typing(self, answer: Answer) -> AsyncIterator[None]:
+        """Keep the typing indicator on until the answer appears."""
+
+        async def keep_typing() -> None:
+            while True:
+                await asyncio.sleep(self._typing_interval)
+                # Only a new message ends the indicator. Once the answer is there,
+                # its last edit would leave the bot "typing" for seconds.
+                if await answer.exists() or not await self._type(answer.channel):
+                    return
+
+        task = asyncio.create_task(keep_typing())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def _reset(self, author: discord.abc.User, session: str) -> str:
         assert self._runs is not None
@@ -231,8 +258,11 @@ class ChatCog(commands.Cog):
             await handle.finish()
             return
 
-        preview = channel.get_partial_message(record.preview_id)
-        await self._render_and_finish(preview, handle)
+        answer = self._answers.open(channel, record.message_id)
+        if record.preview_id is None:
+            await self._type(channel)
+        async with self._typing(answer):
+            await self._render_and_finish(answer, handle)
 
     async def _resolve_channel(self, channel_id: int) -> Any:
         channel = self._bot.get_channel(channel_id)
@@ -271,11 +301,11 @@ class ChatCog(commands.Cog):
 
     async def _render_and_finish(
         self,
-        preview: discord.Message | discord.PartialMessage,
+        answer: Answer,
         handle: RunHandle,
     ) -> None:
         try:
-            await render(preview, handle, edit_interval=self._edit_interval)
+            await render(answer, handle, edit_interval=self._edit_interval)
         except RenderRejected:
             await handle.cancel()
             await handle.finish()
@@ -288,30 +318,17 @@ class ChatCog(commands.Cog):
             raise
         except Exception:
             logger.exception("Unexpected error rendering run %s", handle.run_id)
-            await self._safe_edit(preview, FAILED_REPLY)
+            await self._say(answer, FAILED_REPLY)
             await handle.cancel()
             await handle.finish()
         else:
             await handle.finish()
 
-    async def _safe_edit(
-        self,
-        preview: discord.Message | discord.PartialMessage,
-        content: str,
-    ) -> None:
+    async def _say(self, answer: Answer, content: str) -> None:
         try:
-            await preview.edit(
+            await answer.edit(
                 content=content,
                 allowed_mentions=discord.AllowedMentions.none(),
             )
         except DISCORD_ERRORS as exc:
-            logger.warning("Failed to edit placeholder: %s", error_label(exc))
-
-    async def _safe_delete(
-        self,
-        preview: discord.Message | discord.PartialMessage,
-    ) -> None:
-        try:
-            await preview.delete()
-        except DISCORD_ERRORS as exc:
-            logger.warning("Failed to delete placeholder: %s", error_label(exc))
+            logger.warning("Failed to send a reply: %s", error_label(exc))

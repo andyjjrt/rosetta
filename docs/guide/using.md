@@ -16,7 +16,7 @@ The bot ignores:
 - Direct messages.
 - Messages from other bots and webhooks.
 - Messages without a bot mention or a reply to the bot.
-- Empty messages after mention removal.
+- Messages with neither text nor attachments after mention removal.
 - Channels and threads that are not allowed by `/settings`.
 
 An exact mention means `<@bot-id>` or `<@!bot-id>`. A plain `@name` without the Discord mention is not enough.
@@ -30,7 +30,7 @@ Each person in each channel gets one active answer. The bot tracks the session a
 - The same person in another channel can start a separate answer.
 - A thread is its own conversation, but its allowlist comes from the parent channel.
 
-The bot replies with a single `…` and edits that message while the answer streams. It edits at most about once per second, so the text may lag behind the model briefly. Long answers are split into more messages of at most 1900 characters. Fenced code blocks are closed at a split and reopened in the next message.
+Discord shows the bot as typing until there is something to read. Then the bot replies and edits that message while the answer streams. While it uses tools, small grey lines show the steps, such as `🎞️ Making the GIF…`, with ✓ or ✗ when one is done. The answer takes their place. It edits at most about once per second, so the text may lag behind the model briefly. Long answers are split into more messages of at most 1900 characters. Fenced code blocks are closed at a split and reopened in the next message.
 
 If the bot restarts while an answer is running, it tries to reconnect to that run and finish the reply after it is ready. This uses the `pending-runs.json` file in `DATA_DIR`; user text is not stored there.
 
@@ -69,15 +69,31 @@ Ask by subtitle text, for example:
 - `send the "why did you play Haruhikage" scene`
 - `post that scene at 720p`
 
-The search ignores case, whitespace differences, and common Unicode width differences. It returns at most 25 matches and the model picks the best one. The GIF is posted as a reply to the message that asked for it.
+The search ignores case, whitespace differences, and common Unicode width differences. It returns at most 25 matches and the model picks the best one. The GIF is attached to the bot's answer.
 
 - `resolution` is 240, 360, or 720 pixels high; the default is 240.
 - If the GIF would exceed the server's upload limit, the bot retries at lower resolutions down to 160 pixels high. If every attempt is too large, it reports that the GIF is too large.
 - One scene is rendered at a time per request, with at most two renders running at once. Rendering has a 90-second budget.
 - Requesting the same scene for the same message twice does not post it twice.
-- Only text is generated. The bot cannot see images, draw images, or post arbitrary pictures.
+- The bot picks a scene by its subtitle, not by its picture. Reply to the GIF to ask about what it shows.
 
 See [MyGO videos](../deployment/mygo-videos.md) for the library setup.
+
+## Pictures
+
+Attach a picture, or reply to a message that has one, and ask about it, for example `what is in this picture?`. PNG, JPEG, WebP, and GIF work, up to 25 MB. Of an animation the model sees up to six frames. Pictures that the model looks at are sent to the LLM provider. This does not need the workspace, but it needs a model that accepts images; otherwise set `vision: false` in `weftline/weftline.yaml`.
+
+## Web pages
+
+When the browser is running, give a link or ask for something to be looked up, for example `what is on this page? https://example.com`. The assistant reads pages as text and can click and search on them. It does not log in, buy, or post, and it cannot send screenshots of pages to Discord.
+
+## Code, charts, and files
+
+When the workspace is running, you can ask for calculations, charts, and small files, for example `draw a bar chart of 3, 7, 2, 5`. The bot runs code in a sandbox without network access and attaches the finished file to its answer. A file goes into a separate reply only if it cannot be added there, for example after ten files.
+
+You can also attach files to your message, or reply to a message that has them, for example `make a chart of this` with a CSV file. The bot tells the model which files there are, and the model decides whether to copy one into the sandbox. Up to 25 MB per file. CSV, JSON, and text work best; Excel and Word files are possible; PDF files are not. Images can be resized or converted.
+
+Other files are not sent to the LLM provider as they are. The model sees the names and whatever its code prints, so parts of the content can reach the provider that way. Charts that the model checks are sent to the provider too. See [Local development](../deployment/local-dev.md#workspace).
 
 ## `/settings`
 

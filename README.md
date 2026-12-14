@@ -36,7 +36,7 @@ You need Docker with Compose, a Discord application, and an OpenAI-compatible LL
    # LLM_BASE_URL, LLM_API_KEY, and LLM_DEFAULT_MODEL.
    ```
 
-3. Start the three services:
+3. Start the services:
 
    ```bash
    docker compose up -d

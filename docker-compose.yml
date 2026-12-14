@@ -1,6 +1,10 @@
+# Four services always run. Turn on the optional ones in .env, each with its secrets:
+#
+#   COMPOSE_PROFILES=workspace,browser
 services:
   rosetta:
-    image: ghcr.io/andyjjrt/rosetta:latest
+    # The release that belongs to these files; betas are never tagged "latest".
+    image: ghcr.io/andyjjrt/rosetta:0.13.0-beta1
     restart: unless-stopped
     environment:
       BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN}
@@ -18,12 +22,14 @@ services:
       MUSIC_VOLUME: ${MUSIC_VOLUME:-20}
       MYGO_DIR: /app/mygo-ave-video
       DATA_DIR: /app/.data/rosetta
+      WORKSPACE_URL: http://workspace:8001
+      WORKSPACE_FILES_TOKEN: ${WORKSPACE_FILES_TOKEN:-}
     volumes:
-      - ./.data:/app/.data
-      - ./mygo-ave-video:/app/mygo-ave-video:ro
+      - ${HOST_DATA_DIR:-./.data}:/app/.data
+      - ${HOST_MYGO_DIR:-./mygo-ave-video}:/app/mygo-ave-video:ro
 
   weftline:
-    image: ghcr.io/lumewarp/weftline:0.1.0
+    image: ghcr.io/lumewarp/weftline:0.1.1
     restart: unless-stopped
     environment:
       LLM_BASE_URL: ${LLM_BASE_URL:?set LLM_BASE_URL}
@@ -31,9 +37,34 @@ services:
       LLM_DEFAULT_MODEL: ${LLM_DEFAULT_MODEL:?set LLM_DEFAULT_MODEL}
       WEFTLINE_TOKEN: ${WEFTLINE_TOKEN:?set WEFTLINE_TOKEN}
       MCP_BEARER_TOKEN: ${MCP_BEARER_TOKEN:?set MCP_BEARER_TOKEN}
+      WORKSPACE_TOKEN: ${WORKSPACE_TOKEN:-}
     volumes:
       - ./weftline:/etc/weftline:ro
       - weftline-data:/data
+
+  # Serves weftline/skills to the model. No ports: only Weftline talks to it.
+  # The first start downloads the packages pinned in skills.py.lock.
+  skills:
+    image: ghcr.io/astral-sh/uv:0.9.18-python3.12-bookworm-slim
+    restart: unless-stopped
+    init: true
+    command: ["uv", "run", "--frozen", "--script", "/plugins/skills.py"]
+    environment:
+      SKILLS_DIR: /skills
+      SKILLS_HOST: 0.0.0.0
+      UV_CACHE_DIR: /cache
+      UV_PYTHON_DOWNLOADS: never
+    volumes:
+      - ./weftline/plugins:/plugins:ro
+      - ./weftline/skills:/skills:ro
+      - skills-cache:/cache
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
 
   golalink:
     image: ghcr.io/golalink-devs/golalink:1.1.2
@@ -66,6 +97,102 @@ services:
       retries: 12
       start_period: 30s
 
+  # Optional (profile workspace): runs the model's Python code, offline, without KVM.
+  workspace:
+    image: ghcr.io/lumewarp/weftline-workspace-slim:0.1.1
+    profiles: [workspace]
+    restart: unless-stopped
+    environment:
+      WORKSPACE_PORT: "8001"
+      WORKSPACE_TOKEN: ${WORKSPACE_TOKEN:-}
+      WORKSPACE_FILES_TOKEN: ${WORKSPACE_FILES_TOKEN:-}
+    volumes:
+      - workspace-data:/data
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 5g
+    memswap_limit: 5g
+    pids_limit: 512
+    cpus: 4
+
+  # Optional (profile browser): the browser tools. Only this service reaches camofox.
+  browser:
+    image: ghcr.io/astral-sh/uv:0.9.18-python3.12-bookworm-slim
+    profiles: [browser]
+    restart: unless-stopped
+    init: true
+    command: ["uv", "run", "--frozen", "--script", "/plugins/browser.py"]
+    environment:
+      BROWSER_HOST: 0.0.0.0
+      BROWSER_PORT: "8005"
+      CAMOFOX_URL: http://camofox:9377
+      CAMOFOX_API_KEY: ${CAMOFOX_API_KEY:-}
+      UV_CACHE_DIR: /cache
+      UV_PYTHON_DOWNLOADS: never
+    networks: [default, web]
+    volumes:
+      - ./weftline/plugins:/plugins:ro
+      - browser-cache:/cache
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # A Firefox that opens any page the model asks for. It refuses to open private
+  # addresses, but scripts on a page can still send requests to them. So it is not in
+  # the network of the other services. About 3 GB to download.
+  camofox:
+    image: ghcr.io/redf0x1/camofox-browser:2.4.5
+    profiles: [browser]
+    restart: unless-stopped
+    init: true
+    environment:
+      # Not loopback: this also turns the check for private addresses on.
+      CAMOFOX_HOST: 0.0.0.0
+      CAMOFOX_API_KEY: ${CAMOFOX_API_KEY:-}
+      # It would end its own process after 30 idle minutes.
+      CAMOFOX_IDLE_EXIT_TIMEOUT_MS: "31536000000"
+      # Each conversation has its own Firefox: about 150 threads and 500 MB, closed
+      # after 3 idle minutes. A ninth is refused until one closes.
+      CAMOFOX_MAX_SESSIONS: "8"
+      CAMOFOX_SESSION_TIMEOUT: "180000"
+      CAMOFOX_MAX_TABS: "3"
+    networks: [web]
+    # Nothing is kept: cookies and logins are gone when the container stops.
+    tmpfs:
+      - /home/node/.camofox:uid=1000,gid=1000,size=512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      # camofox never deletes the profile of a closed browser, so this does.
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:9377/health && find /home/node/.camofox/profiles -mindepth 1 -maxdepth 1 -mmin +60 -exec rm -rf {} +"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    shm_size: 512m
+    mem_limit: 6g
+    memswap_limit: 6g
+    pids_limit: 2048
+    cpus: 2
+
+networks:
+  web:
+
 volumes:
   weftline-data:
+  skills-cache:
   golalink-tools:
+  workspace-data:
+  browser-cache:

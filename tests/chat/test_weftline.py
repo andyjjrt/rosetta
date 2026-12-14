@@ -22,6 +22,7 @@ from rosetta.chat.events import (
     Failed,
     RunEvent,
     TextPreview,
+    ToolFinished,
     ToolStarted,
 )
 from rosetta.chat.pending import PendingRun, PendingStore
@@ -45,7 +46,6 @@ def _make_request(message_id: int = 1001, *, session: str = "1:2:3") -> RunReque
     return RunRequest(
         message_id=message_id,
         channel_id=2001,
-        preview_id=3001 + message_id,
         session=session,
         text="hello bot",
         context={
@@ -409,7 +409,10 @@ async def test_events_before_start_reply_are_buffered_and_delivered(
                 ws=ws,
             )
             await server.emit(
-                "tool.started", run_id, {"tool": "rosetta.music_search"}, ws=ws
+                "tool.started",
+                run_id,
+                {"call_id": "c1", "tool": "rosetta.music_search"},
+                ws=ws,
             )
             await server.emit(
                 "message.completed",
@@ -435,7 +438,7 @@ async def test_events_before_start_reply_are_buffered_and_delivered(
 
     assert events == [
         TextPreview(message_id="m1", text="Hi there"),
-        ToolStarted(name="rosetta.music_search"),
+        ToolStarted(call_id="c1", tool="rosetta.music_search"),
         TextPreview(message_id="m2", text="Done!"),
         Completed(text="Done!"),
     ]
@@ -612,11 +615,11 @@ async def test_reconnect_mid_run_deduplicates_replayed_events(tmp_path: Path) ->
             assert handle.run_id is not None
 
             await server.emit(
-                "tool.started", handle.run_id, {"tool": "rosetta.music_queue"}
+                "message.completed", handle.run_id, {"message_id": "m0", "text": "wait"}
             )
             it = aiter(handle)
             first_ev = await asyncio.wait_for(anext(it), timeout=1.0)
-            assert first_ev == ToolStarted(name="rosetta.music_queue")
+            assert first_ev == TextPreview(message_id="m0", text="wait")
 
             # Disconnect while acks were failing so core replays cursor 1 on reconnect.
             drop_acks = False
@@ -1037,3 +1040,51 @@ async def test_failed_recovery_is_tried_again_after_a_reconnect(
 
     assert attempts == 2
     assert await store.all() == []
+
+
+async def test_tools_are_logged_without_their_contents(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = PendingStore(tmp_path / "pending.json")
+    async with FakeWeftlineServer() as server:
+        runs = _make_client(server.url, store)
+        await runs.start()
+        try:
+            await server.wait_for_subscription(1)
+            with caplog.at_level(logging.INFO, logger="rosetta.chat.weftline"):
+                handle = await runs.run(_make_request(951))
+                assert handle.run_id is not None
+                call = {"call_id": "c1", "tool": "rosetta.music_search"}
+                await server.emit(
+                    "tool.started",
+                    handle.run_id,
+                    call | {"arguments": {"keyword": "SECRET"}},
+                )
+                await server.emit(
+                    "tool.completed",
+                    handle.run_id,
+                    call
+                    | {
+                        "outcome": "ok",
+                        "text": '{"ok": false, "code": "no_tracks_found", "message": "SECRET"}',
+                    },
+                )
+                await server.emit("run.completed", handle.run_id, {"text": "SECRET"})
+                assert await _collect(handle) == [
+                    ToolStarted(call_id="c1", tool="rosetta.music_search"),
+                    ToolFinished(call_id="c1", ok=False),
+                    Completed(text="SECRET"),
+                ]
+                await handle.finish()
+        finally:
+            await runs.aclose()
+
+    run = f"Run {handle.run_id}: "
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages[0] == run + "started for message 951"
+    assert messages[1] == run + "tool rosetta.music_search started"
+    assert messages[2].startswith(
+        run + "tool rosetta.music_search ended: ok, no_tracks_found ("
+    )
+    assert messages[3] == run + "completed"
+    assert "SECRET" not in caplog.text
