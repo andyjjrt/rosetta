@@ -4,7 +4,7 @@
 services:
   rosetta:
     # The release that belongs to these files; betas are never tagged "latest".
-    image: ghcr.io/andyjjrt/rosetta:0.13.0-beta1
+    image: ghcr.io/andyjjrt/rosetta:0.13.0-beta2
     restart: unless-stopped
     environment:
       BOT_TOKEN: ${BOT_TOKEN:?set BOT_TOKEN}

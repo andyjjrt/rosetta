@@ -6,7 +6,7 @@ The production Compose file runs the bot, the agent core, its skills server, and
 
 | Service | Image | Role |
 |---|---|---|
-| `rosetta` | `ghcr.io/andyjjrt/rosetta:0.13.0-beta1` | Discord bot, MCP server, music session, and MyGO GIF service |
+| `rosetta` | `ghcr.io/andyjjrt/rosetta:0.13.0-beta2` | Discord bot, MCP server, music session, and MyGO GIF service |
 | `weftline` | `ghcr.io/lumewarp/weftline:0.1.1` | Agent core, model calls, conversation database, and MCP client |
 | `skills` | `ghcr.io/astral-sh/uv:0.9.18-python3.12-bookworm-slim` | Serves the instructions in `weftline/skills` to the model |
 | `golalink` | `ghcr.io/golalink-devs/golalink:1.1.2` | Audio backend |
@@ -96,7 +96,7 @@ Weftline and Golalink may take longer to start than the bot. The bot retries bot
 
 Create one Stack for everything:
 
-1. Choose **Git Repo** as the source, not a pasted Compose file, because the services mount `weftline/` and `golalink/` from the repository. Set the branch field to a release tag such as `v0.13.0-beta1`, and the file path to `docker-compose.yml`.
+1. Choose **Git Repo** as the source, not a pasted Compose file, because the services mount `weftline/` and `golalink/` from the repository. Set the branch field to a release tag such as `v0.13.0-beta2`, and the file path to `docker-compose.yml`.
 2. Put the variables from [Secrets](#secrets) into **Environment**, and those of the [optional services](#optional-services) that you want. Use Komodo's secret variables for tokens.
 3. Keep data outside the checkout, so that a new clone cannot remove it:
 
@@ -151,7 +151,7 @@ The bot logs to stdout. Set `BOT_DEBUG=true` in `.env` for debug logging, then r
 
 ```bash
 git fetch --tags
-git checkout v0.13.0-beta1   # the new release
+git checkout v0.13.0-beta2   # the new release
 docker compose pull
 docker compose up -d
 docker compose restart weftline

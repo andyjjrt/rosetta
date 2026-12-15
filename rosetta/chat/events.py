@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +19,8 @@ class TextPreview:
 class ToolStarted:
     call_id: str
     tool: str
+    # Includes the IDs that the bot filled in. Never log them or show them as they are.
+    arguments: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +28,8 @@ class ToolFinished:
     call_id: str
     # False also when the tool worked but answered that it could not do it.
     ok: bool
+    # The error code of such an answer, such as "not_playing".
+    code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

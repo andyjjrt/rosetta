@@ -55,8 +55,6 @@ class _RenderState:
     message_id: str | None = None
     text: str = ""
     steps: Steps = field(default_factory=Steps)
-    # From the start of a tool until the model writes again.
-    show_steps: bool = False
     last_shown: str | None = None
     last_edit_at: float | None = None
     dirty: bool = False
@@ -87,16 +85,14 @@ async def render(
                     case TextPreview(message_id=message_id, text=text):
                         state.message_id = message_id
                         state.text = text
-                        state.show_steps = False
                         state.dirty = True
                         update_event.set()
-                    case ToolStarted(call_id=call_id, tool=tool):
-                        if state.steps.start(call_id, tool):
-                            state.show_steps = True
+                    case ToolStarted(call_id=call_id, tool=tool, arguments=arguments):
+                        if state.steps.start(call_id, tool, arguments):
                             state.dirty = True
                             update_event.set()
-                    case ToolFinished(call_id=call_id, ok=ok):
-                        if state.steps.finish(call_id, ok):
+                    case ToolFinished(call_id=call_id, ok=ok, code=code):
+                        if state.steps.finish(call_id, ok, code):
                             state.dirty = True
                             update_event.set()
                     case Completed() | Failed() | Cancelled():
@@ -153,7 +149,7 @@ async def render(
         if reader_error is not None:
             raise reader_error
 
-        chunks = _final_chunks(terminal)
+        chunks = _final_chunks(terminal, str(state.steps))
         await _deliver_final(preview, chunks, state.last_shown, edit_interval)
     finally:
         if callable(aclose):
@@ -161,25 +157,27 @@ async def render(
 
 
 def _format_preview(state: _RenderState) -> str:
-    steps = str(state.steps) if state.show_steps else ""
+    steps = str(state.steps)
     if not steps:
         return state.text[-DISCORD_MESSAGE_LIMIT:]
     text = state.text[-(DISCORD_MESSAGE_LIMIT - len(steps) - 2) :]
-    return f"{text}\n\n{steps}" if text.strip() else steps
+    return f"{steps}\n\n{text}" if text.strip() else steps
 
 
-def _final_chunks(terminal: Completed | Failed | Cancelled | None) -> list[str]:
+def _final_chunks(
+    terminal: Completed | Failed | Cancelled | None, steps: str
+) -> list[str]:
     match terminal:
         case Completed(text=text):
-            if text is None or not text.strip():
-                return [EMPTY_REPLY]
-            return split_message(text, FINAL_CHUNK_LIMIT)
+            answer = text if text is not None and text.strip() else EMPTY_REPLY
         case Cancelled():
-            return [CANCELLED_REPLY]
+            answer = CANCELLED_REPLY
         case Failed() | None:
-            return [FAILED_REPLY]
+            answer = FAILED_REPLY
         case unreachable:
             assert_never(unreachable)
+    # The steps stay, so that members can see what the answer is based on.
+    return split_message(f"{steps}\n\n{answer}" if steps else answer, FINAL_CHUNK_LIMIT)
 
 
 async def _deliver_final(

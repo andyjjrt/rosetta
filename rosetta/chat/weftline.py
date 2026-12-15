@@ -221,12 +221,19 @@ class _RunState:
             call_id, tool = str(data.get("call_id")), str(data.get("tool"))
             self._tool_starts[call_id] = time.monotonic()
             logger.info("Run %s: tool %s started", self.run_id, tool)
-            self._enqueue(ToolStarted(call_id=call_id, tool=tool))
+            arguments = data.get("arguments")
+            self._enqueue(
+                ToolStarted(
+                    call_id=call_id,
+                    tool=tool,
+                    arguments=arguments if isinstance(arguments, dict) else {},
+                )
+            )
             self._wakeup.set()
             return
 
         if event_type == "tool.completed":
-            # Only the outcome: arguments and results can hold what members wrote.
+            # Log only the outcome: arguments and results can hold what members wrote.
             call_id, outcome = str(data.get("call_id")), str(data.get("outcome"))
             refusal = _refusal_code(data.get("text"))
             started = self._tool_starts.pop(call_id, None)
@@ -238,7 +245,11 @@ class _RunState:
                 "" if started is None else f" ({time.monotonic() - started:.1f}s)",
             )
             self._enqueue(
-                ToolFinished(call_id=call_id, ok=outcome == "ok" and refusal is None)
+                ToolFinished(
+                    call_id=call_id,
+                    ok=outcome == "ok" and refusal is None,
+                    code=refusal,
+                )
             )
             self._wakeup.set()
             return

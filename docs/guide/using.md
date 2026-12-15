@@ -30,7 +30,7 @@ Each person in each channel gets one active answer. The bot tracks the session a
 - The same person in another channel can start a separate answer.
 - A thread is its own conversation, but its allowlist comes from the parent channel.
 
-Discord shows the bot as typing until there is something to read. Then the bot replies and edits that message while the answer streams. While it uses tools, small grey lines show the steps, such as `🎞️ Making the GIF…`, with ✓ or ✗ when one is done. The answer takes their place. It edits at most about once per second, so the text may lag behind the model briefly. Long answers are split into more messages of at most 1900 characters. Fenced code blocks are closed at a split and reopened in the next message.
+Discord shows the bot as typing until there is something to read. Then the bot replies and edits that message while the answer streams. While it uses tools, small grey lines show the steps, such as ``🔎 Searching for music: `haruhikage`…``, with ✓ or ✗ when one is done. A step shows what the model searched, opened, typed, or ran, cut to 80 characters, and the error code if the tool refused. Everyone in the channel can see this. The last six steps stay above the answer. The bot edits at most about once per second, so the text may lag behind the model briefly. Long answers are split into more messages of at most 1900 characters. Fenced code blocks are closed at a split and reopened in the next message.
 
 If the bot restarts while an answer is running, it tries to reconnect to that run and finish the reply after it is ready. This uses the `pending-runs.json` file in `DATA_DIR`; user text is not stored there.
 

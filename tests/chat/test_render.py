@@ -198,7 +198,7 @@ async def test_throttled_preview_flushes_newest_after_interval() -> None:
     assert stream.close_calls == 1
 
 
-async def test_steps_are_shown_until_the_model_writes_again() -> None:
+async def test_steps_stay_above_the_answer() -> None:
     preview = FakePreview()
     stream = ControlledStream(
         [
@@ -206,7 +206,7 @@ async def test_steps_are_shown_until_the_model_writes_again() -> None:
             0.02,
             ToolFinished("c0", True),
             0.02,
-            ToolStarted("c1", "rosetta.mygo_search"),
+            ToolStarted("c1", "rosetta.mygo_search", {"text": "why"}),
             0.02,
             ToolFinished("c1", True),
             0.02,
@@ -214,7 +214,7 @@ async def test_steps_are_shown_until_the_model_writes_again() -> None:
             0.02,
             ToolStarted("c2", "rosetta.mygo_send"),
             0.02,
-            ToolFinished("c2", False),
+            ToolFinished("c2", False, "not_found"),
             0.02,
             TextPreview("m2", "Sorry"),
             0.02,
@@ -224,14 +224,16 @@ async def test_steps_are_shown_until_the_model_writes_again() -> None:
 
     await render(preview, stream, edit_interval=0.001)
 
+    found = "-# 🔎 Looking for the scene: `why` ✓"
+    failed = f"{found}\n-# 🎞️ Making the GIF ✗ not found"
     assert [edit.content for edit in preview.edits] == [
-        "-# 🔎 Looking for the scene…",
-        "-# 🔎 Looking for the scene ✓",
-        "Found it",
-        "Found it\n\n-# 🔎 Looking for the scene ✓\n-# 🎞️ Making the GIF…",
-        "Found it\n\n-# 🔎 Looking for the scene ✓\n-# 🎞️ Making the GIF ✗",
-        "Sorry",
-        "Sorry, no.",
+        "-# 🔎 Looking for the scene: `why`…",
+        found,
+        f"{found}\n\nFound it",
+        f"{found}\n-# 🎞️ Making the GIF…\n\nFound it",
+        f"{failed}\n\nFound it",
+        f"{failed}\n\nSorry",
+        f"{failed}\n\nSorry, no.",
     ]
 
 
@@ -244,7 +246,34 @@ async def test_steps_stay_within_the_message_limit() -> None:
     await render(preview, stream, edit_interval=0.001)
     assert len(preview.edits[0].content) == DISCORD_MESSAGE_LIMIT
     assert preview.edits[0].content.count("Using a tool") == 6
-    assert preview.edits[-1].content == "done"
+    assert "-# +44 earlier\n" in preview.edits[0].content
+    assert preview.edits[-1].content.endswith("\n\ndone")
+
+
+@pytest.mark.parametrize(
+    ("terminal", "expected"),
+    [(Failed(), FAILED_REPLY), (Cancelled(), CANCELLED_REPLY)],
+)
+async def test_steps_stay_when_the_run_does_not_complete(
+    terminal: RunEvent, expected: str
+) -> None:
+    preview = FakePreview()
+    stream = ControlledStream([ToolStarted("c1", "rosetta.music_queue"), terminal])
+    await render(preview, stream, edit_interval=0.001)
+    assert preview.edits[-1].content == f"-# 📜 Checking the queue…\n\n{expected}"
+
+
+async def test_long_answer_with_steps_is_split_within_the_limit() -> None:
+    preview = FakePreview()
+    calls = [
+        ToolStarted(f"c{n}", "workspace.run", {"code": "x" * 500}) for n in range(9)
+    ]
+    stream = ControlledStream([*calls, Completed("word " * 700)])
+    await render(preview, stream, edit_interval=0.001)
+    chunks = [call.content for call in preview.edits[-1:] + preview.channel.sends]
+    assert len(chunks) > 1
+    assert all(len(chunk) <= FINAL_CHUNK_LIMIT for chunk in chunks)
+    assert "".join(chunks).count("word") == 700
 
 
 async def test_preview_over_discord_limit_shows_tail() -> None:

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Any, Final
 
 # Tool name in weftline.yaml to what it does. None: not worth showing.
 TOOL_LABELS: Final[dict[str, str | None]] = {
@@ -31,14 +32,32 @@ TOOL_LABELS: Final[dict[str, str | None]] = {
     "browser.scroll": "📜 Scrolling the page",
     "browser.screenshot": "👀 Looking at the page",
 }
+# The arguments that tell members what a step is about; the first one present is
+# shown. Everything else stays hidden, above all the IDs that the bot fills in.
+TOOL_DETAILS: Final[dict[str, tuple[str, ...]]] = {
+    "rosetta.music_search": ("keyword",),
+    "rosetta.music_play": ("url",),
+    "rosetta.music_set_loop": ("loop",),
+    "rosetta.mygo_search": ("text",),
+    # The workspace takes shell commands, its slim version Python code.
+    "workspace.run": ("command", "code"),
+    "workspace.view": ("path",),
+    "workspace.import": ("path",),
+    "workspace.export": ("path",),
+    "browser.open": ("url",),
+    "browser.type": ("text",),
+    "browser.scroll": ("direction",),
+}
 _OTHER_TOOL: Final = "🔧 Using a tool"
 _MAX_LINES: Final = 6
+_DETAIL_LIMIT: Final = 80
 
 
 @dataclass(slots=True)
 class _Step:
     label: str
     ok: bool | None = None
+    code: str | None = None
 
 
 @dataclass(slots=True)
@@ -47,24 +66,45 @@ class Steps:
 
     _calls: dict[str, _Step] = field(default_factory=dict)
 
-    def start(self, call_id: str, tool: str) -> bool:
+    def start(self, call_id: str, tool: str, arguments: Mapping[str, Any]) -> bool:
         """Return whether there is something new to show."""
         label = TOOL_LABELS.get(tool, _OTHER_TOOL)
         if label is None:
             return False
-        self._calls[call_id] = _Step(label)
+        self._calls[call_id] = _Step(label + _detail(tool, arguments))
         return True
 
-    def finish(self, call_id: str, ok: bool) -> bool:
+    def finish(self, call_id: str, ok: bool, code: str | None = None) -> bool:
         step = self._calls.get(call_id)
         if step is None:
             return False
         step.ok = ok
+        step.code = code
         return True
 
     def __str__(self) -> str:
         lines = []
+        hidden = len(self._calls) - _MAX_LINES
+        if hidden > 0:
+            lines.append(f"-# +{hidden} earlier")
         for step in list(self._calls.values())[-_MAX_LINES:]:
             mark = {None: "…", True: " ✓", False: " ✗"}[step.ok]
-            lines.append(f"-# {step.label}{mark}")
+            reason = f" {step.code.replace('_', ' ')}" if step.code else ""
+            lines.append(f"-# {step.label}{mark}{reason}")
         return "\n".join(lines)
+
+
+def _detail(tool: str, arguments: Mapping[str, Any]) -> str:
+    """Return the argument worth showing as inline code, which Discord leaves as is."""
+    for name in TOOL_DETAILS.get(tool, ()):
+        value = arguments.get(name)
+        if not isinstance(value, str):
+            continue
+        # One line, without characters that end the code or reorder the text.
+        clean = "".join(c if c.isprintable() else " " for c in value)
+        clean = " ".join(clean.replace("`", "'").split())
+        if len(clean) > _DETAIL_LIMIT:
+            clean = f"{clean[: _DETAIL_LIMIT - 1]}…"
+        if clean:
+            return f": `{clean}`"
+    return ""

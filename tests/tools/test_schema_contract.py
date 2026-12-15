@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
-from rosetta.chat.steps import TOOL_LABELS
+from rosetta.chat.steps import TOOL_DETAILS, TOOL_LABELS
 from rosetta.tools.server import build_server
 from tests.tools.fakes import (
     FakeImageViewer,
@@ -157,4 +157,19 @@ async def test_browser_tools_match_the_shipped_server() -> None:
 
 def test_members_see_a_label_for_every_tool() -> None:
     config = yaml.safe_load(WEFTLINE_YAML.read_text(encoding="utf-8"))
-    assert TOOL_LABELS.keys() == config["agents"]["rosetta-bot"]["tools"].keys()
+    tools = config["agents"]["rosetta-bot"]["tools"]
+    assert TOOL_LABELS.keys() == tools.keys()
+    # What the bot or core fills in is not for members.
+    assert TOOL_DETAILS.keys() <= tools.keys()
+    for name, arguments in TOOL_DETAILS.items():
+        assert tools[name].get("bind", {}).keys().isdisjoint(arguments)
+
+
+@pytest.mark.anyio
+async def test_shown_arguments_exist_in_the_bots_tools() -> None:
+    server = build_server(
+        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+    )  # type: ignore[arg-type]
+    for tool in await server.list_tools():
+        shown = TOOL_DETAILS.get(f"rosetta.{tool.name}", ())
+        assert set(shown) <= tool.inputSchema["properties"].keys()

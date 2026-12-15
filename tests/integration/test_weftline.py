@@ -173,7 +173,9 @@ async def test_music_play_receives_author_ids_not_model_ids(tmp_path: Path) -> N
             assert call["user_id"] != 111
             assert call["voice_channel_id"] != 222
             assert message.preview is not None
-            assert message.preview.edits[-1] == "played"
+            assert message.preview.edits[-1] == (
+                "-# 🎵 Adding to the queue: `https://example.com/song` ✓\n\nplayed"
+            )
             assert session.fatal.exceptions == []
 
 
@@ -242,7 +244,10 @@ async def test_music_failure_code_reaches_model_and_log(
             assert re.search(r'"ok"\s*:\s*false', results)
             assert "backend_unavailable" in results
             assert message.preview is not None
-            assert message.preview.edits[-1] == "search failed"
+            assert message.preview.edits[-1] == (
+                "-# 🔎 Searching for music: `haruhikage` ✗ backend unavailable\n\n"
+                "search failed"
+            )
             assert message.preview.edits[0].startswith("-# 🔎 Searching for music")
             assert "music_search ended: ok, backend_unavailable (" in caplog.text
             assert session.fatal.exceptions == []

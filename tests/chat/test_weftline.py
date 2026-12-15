@@ -1071,8 +1071,12 @@ async def test_tools_are_logged_without_their_contents(
                 )
                 await server.emit("run.completed", handle.run_id, {"text": "SECRET"})
                 assert await _collect(handle) == [
-                    ToolStarted(call_id="c1", tool="rosetta.music_search"),
-                    ToolFinished(call_id="c1", ok=False),
+                    ToolStarted(
+                        call_id="c1",
+                        tool="rosetta.music_search",
+                        arguments={"keyword": "SECRET"},
+                    ),
+                    ToolFinished(call_id="c1", ok=False, code="no_tracks_found"),
                     Completed(text="SECRET"),
                 ]
                 await handle.finish()
