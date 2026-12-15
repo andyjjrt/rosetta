@@ -62,7 +62,7 @@ def test_load_settings_defaults_and_paths(valid_env: None) -> None:
     assert settings.mcp.ALLOWED_HOSTS == ["127.0.0.1", "localhost"]
 
     assert settings.music.VOLUME == 20
-    assert settings.mygo.DIR == Path("mygo-ave-video")
+    assert settings.mygo.DIR == Path("video")
     assert settings.data.DIR == Path(".data/rosetta")
     assert settings.data.policies_path == Path(".data/rosetta/guild-policies.json")
     assert settings.data.pending_runs_path == Path(".data/rosetta/pending-runs.json")

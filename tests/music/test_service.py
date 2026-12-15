@@ -17,8 +17,10 @@ from rosetta.music.models import (
     ErrorCode,
     Failure,
     LoopMode,
+    MoveResult,
     PlayResult,
     QueueResult,
+    RemoveResult,
     SearchResult,
     SkipResult,
 )
@@ -665,4 +667,36 @@ async def test_aclose_is_idempotent_and_search_returns_tracks() -> None:
     assert res.tracks[0].title == "Rock 1"
 
     await service.aclose()
+    await service.aclose()
+
+
+@pytest.mark.anyio
+async def test_remove_and_move_change_only_the_queue() -> None:
+    service, _, _, _, _, node = _setup_env()
+    names = ("Now", "A", "B", "C")
+    node.tracks_by_query["mix"] = _FakePlaylist(
+        "mix", [_FakeTrack(name, name) for name in names]
+    )
+    who = {"user_id": 42, "voice_channel_id": 100}
+
+    for call in (
+        service.remove(**who, positions=[1]),
+        service.move(**who, position=1, to=1),
+    ):
+        result = await call
+        assert isinstance(result, Failure) and result.code is ErrorCode.NOT_PLAYING
+
+    await service.play(**who, url="mix")
+    moved = await service.move(**who, position=3, to=1)
+    assert moved == MoveResult(title="C", position=1)
+    removed = await service.remove(**who, positions=[2])
+    assert removed == RemoveResult(removed=("A",), remaining=2)
+    missing = await service.remove(**who, positions=[1, 3])
+    assert isinstance(missing, Failure)
+    assert missing.code is ErrorCode.POSITION_NOT_FOUND
+
+    queue = await service.queue(guild_id=10)
+    assert isinstance(queue, QueueResult)
+    assert queue.now_playing is not None and queue.now_playing.title == "Now"
+    assert [(t.position, t.title) for t in queue.upcoming] == [(1, "C"), (2, "B")]
     await service.aclose()

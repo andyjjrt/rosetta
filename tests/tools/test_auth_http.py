@@ -9,6 +9,7 @@ from rosetta.tools.runtime import McpRuntime
 from rosetta.tools.server import build_server
 from tests.tools.fakes import (
     FAKE_TOKEN,
+    FakeGuildReader,
     FakeImageViewer,
     FakeMusicService,
     FakeMygoService,
@@ -44,7 +45,9 @@ _CALL_SEARCH_BODY = {
 async def test_auth_host_and_both_mcp_paths_over_real_http() -> None:
     music = FakeMusicService()
     mygo = FakeMygoService()
-    server = build_server(music, mygo, FakeWorkspaceFiles(), FakeImageViewer())  # type: ignore[arg-type]
+    server = build_server(
+        music, mygo, FakeWorkspaceFiles(), FakeImageViewer(), FakeGuildReader()
+    )  # type: ignore[arg-type]
     settings = make_mcp_settings(
         port=0,
         path="/mcp",
@@ -125,7 +128,7 @@ async def test_auth_host_and_both_mcp_paths_over_real_http() -> None:
             )
             assert r.status_code == 200
             data = r.json()
-            assert len(data["result"]["tools"]) == 12
+            assert len(data["result"]["tools"]) == 17
 
             # 8. Both /mcp and /mcp/ work for MCP tool calls with NO redirect
             for endpoint in ("/mcp", "/mcp/"):

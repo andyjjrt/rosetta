@@ -17,6 +17,7 @@ from rosetta.chat.cog import ChatCog
 from rosetta.chat.pending import PendingStore
 from rosetta.chat.weftline import WeftlineRuns
 from rosetta.config import Settings
+from rosetta.guild import GuildReader
 from rosetta.images import ImageViewer
 from rosetta.music.service import MusicService
 from rosetta.mygo.service import MygoService
@@ -138,6 +139,7 @@ class RosettaBot(commands.Bot):
                 mygo,
                 WorkspaceFiles(self, self.settings.workspace, answers),
                 ImageViewer(self),
+                GuildReader(self),
             ),
             self.settings.mcp,
             self._on_fatal_mcp,

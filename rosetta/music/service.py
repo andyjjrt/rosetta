@@ -25,8 +25,11 @@ from rosetta.music.models import (
     ErrorCode,
     Failure,
     LoopMode,
+    MoveResult,
     PlayResult,
+    QueuedTrack,
     QueueResult,
+    RemoveResult,
     SearchResult,
     SkipResult,
     TrackInfo,
@@ -108,6 +111,13 @@ def _is_track_rest_error(exc: Exception) -> bool:
     return (
         isinstance(exc, NodeRestException)
         and "session not found" not in str(exc).lower()
+    )
+
+
+def _position_not_found(session: GuildSession) -> Failure:
+    return Failure(
+        code=ErrorCode.POSITION_NOT_FOUND,
+        message=f"The queue has {len(session.queue)} upcoming tracks.",
     )
 
 
@@ -592,6 +602,47 @@ class MusicService:
             session_or_err.queue.set_loop(loop)
             return ActionResult()
 
+    async def remove(
+        self, *, user_id: int, voice_channel_id: int, positions: list[int]
+    ) -> RemoveResult | Failure:
+        target = await self._resolve_target(
+            user_id=user_id, voice_channel_id=voice_channel_id
+        )
+        if isinstance(target, Failure):
+            return target
+
+        async with self._guild_lock(target.guild.id):
+            session = self._require_active_session(target)
+            if isinstance(session, Failure):
+                return session
+            try:
+                removed = session.queue.remove(positions)
+            except IndexError:
+                return _position_not_found(session)
+            return RemoveResult(
+                removed=tuple(str(track.title) for track in removed),
+                remaining=len(session.queue),
+            )
+
+    async def move(
+        self, *, user_id: int, voice_channel_id: int, position: int, to: int
+    ) -> MoveResult | Failure:
+        target = await self._resolve_target(
+            user_id=user_id, voice_channel_id=voice_channel_id
+        )
+        if isinstance(target, Failure):
+            return target
+
+        async with self._guild_lock(target.guild.id):
+            session = self._require_active_session(target)
+            if isinstance(session, Failure):
+                return session
+            try:
+                track, reached = session.queue.move(position, to)
+            except IndexError:
+                return _position_not_found(session)
+            return MoveResult(title=str(track.title), position=reached)
+
     async def queue(self, *, guild_id: int, limit: int = 10) -> QueueResult | Failure:
         session = self._sessions.get(guild_id)
         if session is None:
@@ -610,7 +661,10 @@ class MusicService:
             else None
         )
         upcoming = tuple(
-            _to_track_info(t) for t in session.queue.upcoming[: max(0, limit)]
+            QueuedTrack(**_to_track_info(track).model_dump(), position=position)
+            for position, track in enumerate(
+                session.queue.upcoming[: max(0, limit)], start=1
+            )
         )
         return QueueResult(
             now_playing=now_playing,

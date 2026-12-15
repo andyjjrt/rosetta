@@ -15,13 +15,22 @@ from mcp.types import ImageContent, TextContent
 from pydantic import Field
 
 from rosetta.attachments import ATTACHMENT_ID_PATTERN
+from rosetta.guild import (
+    GuildFailure,
+    MessageSearchResult,
+    MessagesResult,
+    SearchHas,
+    ServerInfo,
+)
 from rosetta.images import ImageFailure
 from rosetta.music.models import (
     ActionResult,
     Failure,
     LoopMode,
+    MoveResult,
     PlayResult,
     QueueResult,
+    RemoveResult,
     SearchResult,
     SkipResult,
 )
@@ -34,6 +43,7 @@ from rosetta.workspace import (
 )
 
 if TYPE_CHECKING:
+    from rosetta.guild import GuildReader
     from rosetta.images import ImageViewer
     from rosetta.music.service import MusicService
     from rosetta.mygo.service import MygoService
@@ -82,6 +92,20 @@ _Limit = Annotated[
     int,
     Field(ge=1, le=25, description="Maximum number of items to return (1 to 25)."),
 ]
+_Position = Annotated[
+    int, Field(ge=1, description="Position in the upcoming queue; 1 plays next.")
+]
+_Channel = Annotated[
+    str | None,
+    Field(
+        max_length=200,
+        description="Another channel or thread: name, ID, mention, or link. Leave out for the current one.",
+    ),
+]
+_SinceHours = Annotated[
+    float | None,
+    Field(gt=0, le=87600, description="Only messages from the last so many hours."),
+]
 _Resolution = Annotated[
     Literal[240, 360, 720],
     Field(description="Target GIF height in pixels (240, 360, or 720)."),
@@ -107,6 +131,7 @@ def build_server(
     mygo: MygoService,
     workspace: WorkspaceFiles,
     images: ImageViewer,
+    guild: GuildReader,
 ) -> FastMCP:
     """Create the stateless JSON-HTTP FastMCP server with all Rosetta tools."""
     mcp = FastMCP(
@@ -250,12 +275,59 @@ def build_server(
             raise ToolError("An internal error occurred.") from None
 
     @mcp.tool(
+        name="music_remove",
+        description="Remove upcoming tracks from the queue by position. Look the positions up with music_queue first, and remove several tracks in one call, because positions change afterwards.",
+    )
+    async def music_remove(
+        positions: Annotated[
+            list[_Position],
+            Field(min_length=1, max_length=100, description="Positions to remove."),
+        ],
+        user_id: _UserId,
+        voice_channel_id: _VoiceChannelId,
+    ) -> RemoveResult | Failure:
+        uid = _parse_discord_id(user_id, "user_id")
+        vcid = _parse_discord_id(voice_channel_id, "voice_channel_id")
+        try:
+            return await music.remove(
+                user_id=uid, voice_channel_id=vcid, positions=positions
+            )
+        except Exception:
+            logger.exception("Unexpected error in tool music_remove")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="music_move",
+        description="Move one upcoming track to another position in the queue. Look the position up with music_queue first.",
+    )
+    async def music_move(
+        position: _Position,
+        to: Annotated[
+            int,
+            Field(ge=1, description="New position; 1 plays next, a large number last."),
+        ],
+        user_id: _UserId,
+        voice_channel_id: _VoiceChannelId,
+    ) -> MoveResult | Failure:
+        uid = _parse_discord_id(user_id, "user_id")
+        vcid = _parse_discord_id(voice_channel_id, "voice_channel_id")
+        try:
+            return await music.move(
+                user_id=uid, voice_channel_id=vcid, position=position, to=to
+            )
+        except Exception:
+            logger.exception("Unexpected error in tool music_move")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
         name="music_queue",
         description="Show the currently playing track, playback state, and upcoming queue for this server.",
     )
     async def music_queue(
         guild_id: _GuildId,
-        limit: _Limit = 10,
+        limit: Annotated[
+            int, Field(ge=1, le=100, description="How many upcoming tracks to show.")
+        ] = 10,
     ) -> QueueResult | Failure:
         gid = _parse_discord_id(guild_id, "guild_id")
         try:
@@ -405,6 +477,118 @@ def build_server(
             )
         except Exception:
             logger.exception("Unexpected error in tool workspace_send")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="discord_read_messages",
+        description="Read messages of the current Discord channel or thread, oldest first. Use it to summarise or to see what people were talking about.",
+    )
+    async def discord_read_messages(
+        user_id: _UserId,
+        guild_id: _GuildId,
+        channel_id: _ChannelId,
+        message_id: _MessageId,
+        limit: Annotated[
+            int, Field(ge=1, le=100, description="Maximum number of messages.")
+        ] = 50,
+        since_hours: _SinceHours = None,
+        before: Annotated[
+            str | None,
+            Field(
+                max_length=200,
+                description="Message ID or link: read what came before it. Use older_before of the last result to go further back.",
+            ),
+        ] = None,
+        around: Annotated[
+            str | None,
+            Field(
+                max_length=200,
+                description="Message ID or link: read what was said around it.",
+            ),
+        ] = None,
+        channel: _Channel = None,
+    ) -> MessagesResult | GuildFailure:
+        try:
+            return await guild.read(
+                user_id=_parse_discord_id(user_id, "user_id"),
+                guild_id=_parse_discord_id(guild_id, "guild_id"),
+                channel_id=_parse_discord_id(channel_id, "channel_id"),
+                message_id=_parse_discord_id(message_id, "message_id"),
+                channel=channel,
+                limit=limit,
+                since_hours=since_hours,
+                before=before,
+                around=around,
+            )
+        except ToolError:
+            raise
+        except Exception:
+            logger.exception("Unexpected error in tool discord_read_messages")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="discord_search_messages",
+        description="Search the messages of the current Discord channel or thread by words, author, or kind of content.",
+    )
+    async def discord_search_messages(
+        user_id: _UserId,
+        guild_id: _GuildId,
+        channel_id: _ChannelId,
+        message_id: _MessageId,
+        query: Annotated[
+            str | None, Field(max_length=500, description="Words to search for.")
+        ] = None,
+        author: Annotated[
+            str | None,
+            Field(
+                max_length=100,
+                description="Who wrote it: name, ID, mention, or me for the user who asks.",
+            ),
+        ] = None,
+        has: Annotated[
+            SearchHas | None, Field(description="Only messages that contain this.")
+        ] = None,
+        since_hours: _SinceHours = None,
+        oldest_first: Annotated[
+            bool, Field(description="Start with the oldest match, not the newest.")
+        ] = False,
+        page: Annotated[int, Field(ge=1, le=40, description="Page of 25 results.")] = 1,
+        channel: _Channel = None,
+        everywhere: Annotated[
+            bool, Field(description="Search the whole server.")
+        ] = False,
+    ) -> MessageSearchResult | GuildFailure:
+        try:
+            return await guild.search(
+                user_id=_parse_discord_id(user_id, "user_id"),
+                guild_id=_parse_discord_id(guild_id, "guild_id"),
+                channel_id=_parse_discord_id(channel_id, "channel_id"),
+                message_id=_parse_discord_id(message_id, "message_id"),
+                query=query,
+                author=author,
+                channel=channel,
+                everywhere=everywhere,
+                has=has,
+                since_hours=since_hours,
+                oldest_first=oldest_first,
+                page=page,
+            )
+        except ToolError:
+            raise
+        except Exception:
+            logger.exception("Unexpected error in tool discord_search_messages")
+            raise ToolError("An internal error occurred.") from None
+
+    @mcp.tool(
+        name="discord_server_info",
+        description="Show facts about this Discord server, who is in which voice channel right now, and upcoming events.",
+    )
+    async def discord_server_info(guild_id: _GuildId) -> ServerInfo | GuildFailure:
+        gid = _parse_discord_id(guild_id, "guild_id")
+        try:
+            return await guild.server_info(guild_id=gid)
+        except Exception:
+            logger.exception("Unexpected error in tool discord_server_info")
             raise ToolError("An internal error occurred.") from None
 
     return mcp

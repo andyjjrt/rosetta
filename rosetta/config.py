@@ -170,7 +170,7 @@ class MusicSettings(BaseSettings):
 class MygoSettings(BaseSettings):
     model_config = _base_config("MYGO_")
 
-    DIR: Path = Path("mygo-ave-video")
+    DIR: Path = Path("video")
 
 
 class WorkspaceSettings(BaseSettings):

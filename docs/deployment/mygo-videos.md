@@ -1,6 +1,6 @@
 # MyGO Videos
 
-MyGO scene search needs a prepared library: a `data.json` index and one video per episode. The download script builds it in `mygo-ave-video/`.
+MyGO scene search needs a prepared library: a `data.json` index and one video per episode. The download script builds it in `video/`.
 
 ## Requirements
 
@@ -20,12 +20,12 @@ From the repository root:
 bash scripts/mygo-ave-preprocess.sh
 ```
 
-The script resolves the repository root from its own location, so it can be run from another directory. Output goes to `<repository>/mygo-ave-video/`.
+The script resolves the repository root from its own location, so it can be run from another directory. Output goes to `<repository>/video/`.
 
 It downloads 24 source videos. The combined first three episodes are split into three files, so the final library has 26 videos:
 
 ```text
-mygo-ave-video/
+video/
   1-1.mp4
   1-2.mp4
   1-3.mp4
@@ -39,7 +39,7 @@ mygo-ave-video/
 
 ## What the script does
 
-- Creates `mygo-ave-video/` if it does not exist.
+- Creates `video/` if it does not exist.
 - Skips a file that already exists; re-running the script is safe.
 - Downloads the combined episodes 1-3 and splits them at 23:50 and 47:30 into `1-1.mp4`, `1-2.mp4`, and `1-3.mp4` using stream copy.
 - Downloads each other episode as `{season}-{episode}.mp4`.
@@ -50,7 +50,7 @@ mygo-ave-video/
 
 ## Use it with the bot
 
-The bot reads `MYGO_DIR`, which defaults to `mygo-ave-video`. Production Compose mounts `./mygo-ave-video` at `/app/mygo-ave-video` read-only and sets `MYGO_DIR=/app/mygo-ave-video`.
+The bot reads `MYGO_DIR`, which defaults to `video`. Production Compose mounts `./video` at `/app/video` read-only and sets `MYGO_DIR=/app/video`.
 
 Only scenes whose episode video exists are returned by search. If `data.json` or the videos are missing, the bot still starts; MyGO requests return `unavailable`.
 
@@ -58,7 +58,7 @@ The bot image includes FFmpeg. When running the bot directly on the host, instal
 
 ## Storage and version control
 
-`mygo-ave-video/` is ignored by git and is not part of the Docker image. Do not commit the videos. The directory can be large; keep it on a volume or disk with enough free space.
+`video/` is ignored by git and is not part of the Docker image. Do not commit the videos. The directory can be large; keep it on a volume or disk with enough free space.
 
 ## Next
 

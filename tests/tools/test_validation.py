@@ -10,6 +10,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from rosetta.music.models import ErrorCode, LoopMode
 from rosetta.tools.server import build_server
 from tests.tools.fakes import (
+    FakeGuildReader,
     FakeImageViewer,
     FakeMusicService,
     FakeMygoService,
@@ -38,7 +39,9 @@ async def _call(server: Any, name: str, arguments: dict[str, Any]) -> Any:
 async def test_invalid_discord_ids_rejected_before_calling_service(bad_id: str) -> None:
     music = FakeMusicService()
     mygo = FakeMygoService()
-    server = build_server(music, mygo, FakeWorkspaceFiles(), FakeImageViewer())  # type: ignore[arg-type]
+    server = build_server(
+        music, mygo, FakeWorkspaceFiles(), FakeImageViewer(), FakeGuildReader()
+    )  # type: ignore[arg-type]
 
     with pytest.raises(ToolError):
         await _call(
@@ -72,16 +75,25 @@ async def test_invalid_discord_ids_rejected_before_calling_service(bad_id: str) 
 async def test_limit_keyword_url_text_loop_and_resolution_validation() -> None:
     music = FakeMusicService()
     mygo = FakeMygoService()
-    server = build_server(music, mygo, FakeWorkspaceFiles(), FakeImageViewer())  # type: ignore[arg-type]
+    server = build_server(
+        music, mygo, FakeWorkspaceFiles(), FakeImageViewer(), FakeGuildReader()
+    )  # type: ignore[arg-type]
 
     # limit bounds: 0 and 26 rejected; 1 and 25 accepted
     for bad_limit in (0, 26, -5):
         with pytest.raises(ToolError):
             await _call(server, "music_search", {"keyword": "test", "limit": bad_limit})
         with pytest.raises(ToolError):
-            await _call(server, "music_queue", {"guild_id": "10", "limit": bad_limit})
-        with pytest.raises(ToolError):
             await _call(server, "mygo_search", {"text": "test", "limit": bad_limit})
+    # A long queue has to be visible to remove or move a track in it.
+    for bad_limit in (0, 101):
+        with pytest.raises(ToolError):
+            await _call(server, "music_queue", {"guild_id": "10", "limit": bad_limit})
+    await _call(server, "music_queue", {"guild_id": "10", "limit": 100})
+    target = {"user_id": "1", "voice_channel_id": "2"}
+    for bad_positions in ([], [0], [1] * 101):
+        with pytest.raises(ToolError):
+            await _call(server, "music_remove", target | {"positions": bad_positions})
 
     await _call(server, "music_search", {"keyword": "a" * 500, "limit": 1})
     await _call(server, "mygo_search", {"text": "b" * 500, "limit": 25})
@@ -149,7 +161,9 @@ async def test_limit_keyword_url_text_loop_and_resolution_validation() -> None:
 async def test_service_failure_returned_unchanged_and_exceptions_redacted() -> None:
     music = FakeMusicService()
     mygo = FakeMygoService()
-    server = build_server(music, mygo, FakeWorkspaceFiles(), FakeImageViewer())  # type: ignore[arg-type]
+    server = build_server(
+        music, mygo, FakeWorkspaceFiles(), FakeImageViewer(), FakeGuildReader()
+    )  # type: ignore[arg-type]
 
     # Business Failure model is returned unchanged (not raised as ToolError).
     music.failure = make_not_playing_failure()

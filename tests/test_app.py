@@ -166,7 +166,7 @@ def _build_faked_bot(
         events.append("init:mygo")
         return svc
 
-    def server_factory(music: Any, mygo: Any, workspace: Any, images: Any) -> object:
+    def server_factory(*_services: Any) -> object:
         events.append("build:server")
         return object()
 

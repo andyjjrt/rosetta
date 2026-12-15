@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download MyGO episode videos and the scene index into mygo-ave-video/.
+# Download MyGO episode videos and the scene index into video/.
 set -Eeuo pipefail
 
 missing_programs=()
@@ -16,7 +16,7 @@ fi
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 REPO_ROOT=$(cd -- "${SCRIPT_DIR}/.." && pwd -P)
-WORK_DIR="${REPO_ROOT}/mygo-ave-video"
+WORK_DIR="${REPO_ROOT}/video"
 DATA_URL="https://raw.githubusercontent.com/Its-MyPic/Its-MyPicDB/refs/heads/json/data.json"
 
 mkdir -p -- "$WORK_DIR"

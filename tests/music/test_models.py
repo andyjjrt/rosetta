@@ -11,6 +11,7 @@ from rosetta.music.models import (
     Failure,
     LoopMode,
     PlayResult,
+    QueuedTrack,
     QueueResult,
     SearchResult,
     SkipResult,
@@ -28,6 +29,7 @@ def test_enums_values() -> None:
     assert ErrorCode.PLAYER_CHANNEL_CONFLICT == "player_channel_conflict"
     assert ErrorCode.NOT_PLAYING == "not_playing"
     assert ErrorCode.NO_TRACKS_FOUND == "no_tracks_found"
+    assert ErrorCode.POSITION_NOT_FOUND == "position_not_found"
 
 
 def test_models_defaults_and_frozen() -> None:
@@ -54,7 +56,7 @@ def test_models_defaults_and_frozen() -> None:
         position_ms=12000,
         paused=False,
         loop=LoopMode.QUEUE,
-        upcoming=(track,),
+        upcoming=(QueuedTrack(**track.model_dump(), position=1),),
         total=1,
     )
 

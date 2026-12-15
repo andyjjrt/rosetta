@@ -158,7 +158,7 @@ Install FFmpeg and ffprobe, then prepare the scene library:
 bash scripts/mygo-ave-preprocess.sh
 ```
 
-The script writes to `mygo-ave-video/`, which is the default `MYGO_DIR`. See [MyGO videos](mygo-videos.md). The bot starts without the library; MyGO requests return `unavailable` until it exists.
+The script writes to `video/`, which is the default `MYGO_DIR`. See [MyGO videos](mygo-videos.md). The bot starts without the library; MyGO requests return `unavailable` until it exists.
 
 ## Stop and reset
 

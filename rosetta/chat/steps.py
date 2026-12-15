@@ -15,9 +15,14 @@ TOOL_LABELS: Final[dict[str, str | None]] = {
     "rosetta.music_stop": "⏹️ Stopping the music",
     "rosetta.music_shuffle": "🔀 Shuffling the queue",
     "rosetta.music_set_loop": "🔁 Setting the loop mode",
+    "rosetta.music_remove": "🗑️ Removing from the queue",
+    "rosetta.music_move": "↕️ Moving a track in the queue",
     "rosetta.music_queue": "📜 Checking the queue",
     "rosetta.mygo_search": "🔎 Looking for the scene",
     "rosetta.mygo_send": "🎞️ Making the GIF",
+    "rosetta.discord_read_messages": "💬 Reading messages",
+    "rosetta.discord_search_messages": "🔎 Searching messages",
+    "rosetta.discord_server_info": "🏠 Looking at the server",
     "rosetta.image_view": "👀 Looking at the picture",
     "rosetta.workspace_upload": "📥 Fetching the file",
     "rosetta.workspace_send": "📤 Sending the file",
@@ -39,6 +44,8 @@ TOOL_DETAILS: Final[dict[str, tuple[str, ...]]] = {
     "rosetta.music_play": ("url",),
     "rosetta.music_set_loop": ("loop",),
     "rosetta.mygo_search": ("text",),
+    "rosetta.discord_read_messages": ("channel",),
+    "rosetta.discord_search_messages": ("query", "author", "has"),
     # The workspace takes shell commands, its slim version Python code.
     "workspace.run": ("command", "code"),
     "workspace.view": ("path",),
@@ -82,6 +89,17 @@ class Steps:
         step.code = code
         return True
 
+    def summary(self, seconds: float) -> str:
+        """Return one line for the finished answer, or nothing without tool calls."""
+        count = len(self._calls)
+        if count == 0:
+            return ""
+        line = f"-# 🔧 {count} tool call{'' if count == 1 else 's'}"
+        failed = sum(step.ok is False for step in self._calls.values())
+        if failed:
+            line += f" ({failed} failed)"
+        return f"{line} · {_duration(seconds)}"
+
     def __str__(self) -> str:
         lines = []
         hidden = len(self._calls) - _MAX_LINES
@@ -92,6 +110,13 @@ class Steps:
             reason = f" {step.code.replace('_', ' ')}" if step.code else ""
             lines.append(f"-# {step.label}{mark}{reason}")
         return "\n".join(lines)
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 9.95:
+        return f"{seconds:.1f}s"
+    minutes, rest = divmod(round(seconds), 60)
+    return f"{minutes}m {rest}s" if minutes else f"{rest}s"
 
 
 def _detail(tool: str, arguments: Mapping[str, Any]) -> str:

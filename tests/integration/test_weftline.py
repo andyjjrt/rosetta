@@ -19,6 +19,7 @@ from rosetta.chat.render import FAILED_REPLY
 from rosetta.chat.weftline import WeftlineRuns
 from rosetta.music.models import ErrorCode, Failure
 from tests.integration.support import (
+    CHANNEL_ID,
     REPO_ROOT,
     USER_ID,
     VOICE_CHANNEL_ID,
@@ -56,7 +57,12 @@ EXPECTED_TOOL_NAMES = {
     "rosetta__music_stop",
     "rosetta__music_shuffle",
     "rosetta__music_set_loop",
+    "rosetta__music_remove",
+    "rosetta__music_move",
     "rosetta__music_queue",
+    "rosetta__discord_read_messages",
+    "rosetta__discord_search_messages",
+    "rosetta__discord_server_info",
     "rosetta__mygo_search",
     "rosetta__mygo_send",
     "rosetta__image_view",
@@ -173,9 +179,8 @@ async def test_music_play_receives_author_ids_not_model_ids(tmp_path: Path) -> N
             assert call["user_id"] != 111
             assert call["voice_channel_id"] != 222
             assert message.preview is not None
-            assert message.preview.edits[-1] == (
-                "-# 🎵 Adding to the queue: `https://example.com/song` ✓\n\nplayed"
-            )
+            assert message.preview.edits[-1].startswith("-# 🔧 1 tool call · ")
+            assert message.preview.edits[-1].endswith("s\n\nplayed")
             assert session.fatal.exceptions == []
 
 
@@ -215,6 +220,34 @@ async def test_voice_channel_missing_does_not_call_music_and_reports_context_err
             assert session.fatal.exceptions == []
 
 
+async def test_message_search_gets_the_asker_from_the_bot(tmp_path: Path) -> None:
+    async def handler(body: dict[str, Any], _index: int) -> AsyncIterator[Chunk]:
+        if "SEARCH_MARKER" not in last_user_text(body):
+            return text_reply("probe")
+        if has_tool_result(body):
+            return text_reply("nothing")
+        return tool_call_reply(
+            "rosetta__discord_search_messages",
+            {"query": "lunch", "user_id": "111", "channel_id": "222"},
+        )
+
+    async with environment(tmp_path, handler) as env:
+        async with bot_session(env) as session:
+            await wait_for_tools(session)
+            message = session.new_message("SEARCH_MARKER")
+            await session.handle(message)
+
+            [(name, call)] = env.guild.calls
+            assert name == "search"
+            assert call["query"] == "lunch"
+            # They decide what the member may read, so the model must not choose them.
+            assert call["user_id"] == USER_ID
+            assert call["channel_id"] == CHANNEL_ID
+            assert message.preview is not None
+            assert message.preview.edits[-1].startswith("-# 🔧 1 tool call · ")
+            assert message.preview.edits[-1].endswith("s\n\nnothing")
+
+
 async def test_music_failure_code_reaches_model_and_log(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -244,10 +277,10 @@ async def test_music_failure_code_reaches_model_and_log(
             assert re.search(r'"ok"\s*:\s*false', results)
             assert "backend_unavailable" in results
             assert message.preview is not None
-            assert message.preview.edits[-1] == (
-                "-# 🔎 Searching for music: `haruhikage` ✗ backend unavailable\n\n"
-                "search failed"
+            assert message.preview.edits[-1].startswith(
+                "-# 🔧 1 tool call (1 failed) · "
             )
+            assert message.preview.edits[-1].endswith("s\n\nsearch failed")
             assert message.preview.edits[0].startswith("-# 🔎 Searching for music")
             assert "music_search ended: ok, backend_unavailable (" in caplog.text
             assert session.fatal.exceptions == []
@@ -434,7 +467,7 @@ async def test_mcp_starting_after_core_becomes_available(tmp_path: Path) -> None
 
             await env.start_mcp()
             tools = await wait_for_tools(session)
-            assert len(tools) == 13
+            assert len(tools) == 18
             assert env.mcp_failures == []
             assert session.fatal.exceptions == []
 

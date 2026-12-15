@@ -17,6 +17,7 @@ from rosetta.tools.server import build_server
 from tests.mygo.helpers import FakeBot
 from tests.test_workspace import FakeAttachment, SourceChannel
 from tests.tools.fakes import (
+    FakeGuildReader,
     FakeImageViewer,
     FakeMusicService,
     FakeMygoService,
@@ -115,6 +116,7 @@ async def test_tool_returns_the_picture_or_the_reason() -> None:
         FakeMygoService(),  # type: ignore[arg-type]
         FakeWorkspaceFiles(),  # type: ignore[arg-type]
         images,  # type: ignore[arg-type]
+        FakeGuildReader(),  # type: ignore[arg-type]
     )
     arguments = {"attachment_id": "att_500_1", "guild_id": "1", "channel_id": "10"}
 

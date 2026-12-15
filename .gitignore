@@ -2,7 +2,7 @@ __pycache__/
 .env
 .playwright-mcp/
 /music/
-/mygo-ave-video/
+/video/
 .data/
 config.ini
 *.egg-info/

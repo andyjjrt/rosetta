@@ -17,6 +17,6 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY rosetta ./rosetta
 RUN uv sync --frozen --no-dev
 
-VOLUME [ "/app/mygo-ave-video" ]
+VOLUME [ "/app/video" ]
 
 CMD ["/app/.venv/bin/python", "-m", "rosetta"]

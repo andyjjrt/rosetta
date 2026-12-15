@@ -92,7 +92,7 @@ MyGO does not prevent startup. Until the scene library exists, MyGO search retur
 bash scripts/mygo-ave-preprocess.sh
 ```
 
-The script creates `mygo-ave-video/` with `data.json` and one video per episode. See [MyGO videos](../deployment/mygo-videos.md) for requirements and behavior.
+The script creates `video/` with `data.json` and one video per episode. See [MyGO videos](../deployment/mygo-videos.md) for requirements and behavior.
 
 ## Next
 

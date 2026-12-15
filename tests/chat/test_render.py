@@ -198,7 +198,7 @@ async def test_throttled_preview_flushes_newest_after_interval() -> None:
     assert stream.close_calls == 1
 
 
-async def test_steps_stay_above_the_answer() -> None:
+async def test_steps_collapse_when_the_answer_is_done() -> None:
     preview = FakePreview()
     stream = ControlledStream(
         [
@@ -226,14 +226,15 @@ async def test_steps_stay_above_the_answer() -> None:
 
     found = "-# 🔎 Looking for the scene: `why` ✓"
     failed = f"{found}\n-# 🎞️ Making the GIF ✗ not found"
-    assert [edit.content for edit in preview.edits] == [
+    shown = [re.sub(r"\d\.\ds", "0.0s", edit.content) for edit in preview.edits]
+    assert shown == [
         "-# 🔎 Looking for the scene: `why`…",
         found,
         f"{found}\n\nFound it",
         f"{found}\n-# 🎞️ Making the GIF…\n\nFound it",
         f"{failed}\n\nFound it",
         f"{failed}\n\nSorry",
-        f"{failed}\n\nSorry, no.",
+        "-# 🔧 2 tool calls (1 failed) · 0.0s\n\nSorry, no.",
     ]
 
 
@@ -254,13 +255,13 @@ async def test_steps_stay_within_the_message_limit() -> None:
     ("terminal", "expected"),
     [(Failed(), FAILED_REPLY), (Cancelled(), CANCELLED_REPLY)],
 )
-async def test_steps_stay_when_the_run_does_not_complete(
+async def test_steps_collapse_when_the_run_does_not_complete(
     terminal: RunEvent, expected: str
 ) -> None:
     preview = FakePreview()
     stream = ControlledStream([ToolStarted("c1", "rosetta.music_queue"), terminal])
     await render(preview, stream, edit_interval=0.001)
-    assert preview.edits[-1].content == f"-# 📜 Checking the queue…\n\n{expected}"
+    assert preview.edits[-1].content == f"-# 🔧 1 tool call · 0.0s\n\n{expected}"
 
 
 async def test_long_answer_with_steps_is_split_within_the_limit() -> None:

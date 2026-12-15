@@ -30,7 +30,7 @@ Each person in each channel gets one active answer. The bot tracks the session a
 - The same person in another channel can start a separate answer.
 - A thread is its own conversation, but its allowlist comes from the parent channel.
 
-Discord shows the bot as typing until there is something to read. Then the bot replies and edits that message while the answer streams. While it uses tools, small grey lines show the steps, such as ``🔎 Searching for music: `haruhikage`…``, with ✓ or ✗ when one is done. A step shows what the model searched, opened, typed, or ran, cut to 80 characters, and the error code if the tool refused. Everyone in the channel can see this. The last six steps stay above the answer. The bot edits at most about once per second, so the text may lag behind the model briefly. Long answers are split into more messages of at most 1900 characters. Fenced code blocks are closed at a split and reopened in the next message.
+Discord shows the bot as typing until there is something to read. Then the bot replies and edits that message while the answer streams. While it uses tools, small grey lines show the steps, such as ``🔎 Searching for music: `haruhikage`…``, with ✓ or ✗ when one is done. A step shows what the model searched, opened, typed, or ran, cut to 80 characters, and the error code if the tool refused. Everyone in the channel can see this. When the answer is complete, the steps shrink to one line above it, such as `🔧 3 tool calls (1 failed) · 12s`, with the time the whole answer took. The bot edits at most about once per second, so the text may lag behind the model briefly. Long answers are split into more messages of at most 1900 characters. Fenced code blocks are closed at a split and reopened in the next message.
 
 If the bot restarts while an answer is running, it tries to reconnect to that run and finish the reply after it is ready. This uses the `pending-runs.json` file in `DATA_DIR`; user text is not stored there.
 
@@ -47,6 +47,8 @@ Things you can ask for:
 - `skip`: move to the next track. Skipping the last track clears the session and disconnects.
 - `stop`: stop playback, clear the queue, and disconnect.
 - `shuffle`: shuffle the upcoming tracks.
+- `remove the third song` or `remove everything by X`: remove upcoming tracks.
+- `move the last song to the front`: change the order of the queue.
 - `what is playing` or `show the queue`: show the current track, position, loop mode, and up to ten upcoming tracks.
 
 Details:
@@ -58,6 +60,19 @@ Details:
 - There is no pause, resume, seek, previous-track, or node-selection command.
 - A failed track load advances to the next track; five consecutive load failures end the session and disconnect.
 - If a node disconnects, the bot tries to recover on a ready node for up to 60 seconds.
+
+## Messages and the server
+
+The model can look things up on the server when you ask, for example:
+
+- `what did I miss in the last hour?`: reads the current channel or thread and sums it up, up to 100 messages at a time.
+- `who suggested ramen?` or `find the link Amy posted`: searches the current channel or thread.
+- `what is this about?` with a link to a message in this channel: reads what was said around it.
+- `who is in voice?` or `any events coming up?`: shows the server's voice channels, upcoming events, and basic facts.
+
+Members can read only the channel or thread they ask in. The bot's owner can also name another channel or search the whole server; the limit is then what the bot itself can see in Discord. The answer appears where the question was asked, so do not ask about a private channel in a public one. To keep the bot out of a channel, take away its **View Channel** permission there. Voice channels that the bot can see are shown to everyone who asks, also if they cannot see them.
+
+The bot reads messages only when the model looks them up, not all the time. What it reads is sent to the LLM provider and stays in Weftline's database as part of your conversation, even if the message is deleted on Discord later.
 
 ## MyGO scenes
 
@@ -118,6 +133,8 @@ Every member has a separate conversation in each channel and thread. With each m
 Conversations do not expire with time and survive restarts. To start over, mention the bot with only `reset`, `new chat`, `重置`, `重設`, `重置對話`, `重設對話`, `清除對話`, `清空對話` or `新對話`. Only the bot's owner can do this, and it affects only the owner's own conversation in that channel or thread. It does not work while the bot is still answering you. The model no longer sees the old messages, but they stay in Weftline's database.
 
 To change the number of exchanges, set `history_runs` under `agents.rosetta-bot` in `weftline/weftline.yaml` and restart Weftline. `0` turns the memory off.
+
+One answer can take up to 40 model calls (`max_turns` in the same place). An answer that needs more fails, and the bot log shows `code=max_turns`.
 
 ## Limits and behavior summary
 

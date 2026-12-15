@@ -6,7 +6,7 @@ The production Compose file runs the bot, the agent core, its skills server, and
 
 | Service | Image | Role |
 |---|---|---|
-| `rosetta` | `ghcr.io/andyjjrt/rosetta:0.13.0-beta2` | Discord bot, MCP server, music session, and MyGO GIF service |
+| `rosetta` | `ghcr.io/andyjjrt/rosetta:0.13.0-beta3` | Discord bot, MCP server, music session, and MyGO GIF service |
 | `weftline` | `ghcr.io/lumewarp/weftline:0.1.1` | Agent core, model calls, conversation database, and MCP client |
 | `skills` | `ghcr.io/astral-sh/uv:0.9.18-python3.12-bookworm-slim` | Serves the instructions in `weftline/skills` to the model |
 | `golalink` | `ghcr.io/golalink-devs/golalink:1.1.2` | Audio backend |
@@ -50,7 +50,7 @@ Do not publish these ports unless you have a specific reason and understand the 
 | Mount | Contents | Backup |
 |---|---|---|
 | `./.data:/app/.data` (or `HOST_DATA_DIR`) | Guild policy and unfinished answers in `.data/rosetta/` | Yes |
-| `./mygo-ave-video:/app/mygo-ave-video:ro` (or `HOST_MYGO_DIR`) | MyGO videos and `data.json` | Optional; can be downloaded again |
+| `./video:/app/video:ro` (or `HOST_MYGO_DIR`) | MyGO videos and `data.json` | Optional; can be downloaded again |
 | `./weftline:/etc/weftline:ro` | Weftline configuration, prompt, skills, and the skills server | Keep in version control |
 | `weftline-data:/data` | Weftline SQLite database | Yes |
 | `skills-cache:/cache` | Python packages of the skills server | No; recreated automatically |
@@ -96,13 +96,13 @@ Weftline and Golalink may take longer to start than the bot. The bot retries bot
 
 Create one Stack for everything:
 
-1. Choose **Git Repo** as the source, not a pasted Compose file, because the services mount `weftline/` and `golalink/` from the repository. Set the branch field to a release tag such as `v0.13.0-beta2`, and the file path to `docker-compose.yml`.
+1. Choose **Git Repo** as the source, not a pasted Compose file, because the services mount `weftline/` and `golalink/` from the repository. Set the branch field to a release tag such as `v0.13.0-beta3`, and the file path to `docker-compose.yml`.
 2. Put the variables from [Secrets](#secrets) into **Environment**, and those of the [optional services](#optional-services) that you want. Use Komodo's secret variables for tokens.
 3. Keep data outside the checkout, so that a new clone cannot remove it:
 
    ```bash
    HOST_DATA_DIR=/srv/rosetta/data
-   HOST_MYGO_DIR=/srv/rosetta/mygo-ave-video
+   HOST_MYGO_DIR=/srv/rosetta/video
    ```
 
    Copy the MyGO videos there yourself; they are not in the repository.
@@ -151,7 +151,7 @@ The bot logs to stdout. Set `BOT_DEBUG=true` in `.env` for debug logging, then r
 
 ```bash
 git fetch --tags
-git checkout v0.13.0-beta2   # the new release
+git checkout v0.13.0-beta3   # the new release
 docker compose pull
 docker compose up -d
 docker compose restart weftline
@@ -173,6 +173,7 @@ The main prompt stays short. Rules for a group of tools are in skills, which the
 |---|---|
 | `weftline/skills/music/SKILL.md` | How to search, play, and control the queue, and the music error codes |
 | `weftline/skills/mygo-gif/SKILL.md` | How to find and send a scene, and the MyGO error codes |
+| `weftline/skills/discord-server/SKILL.md` | How to read and search messages, and the error codes |
 
 The `skills` service is a copy of Weftline's own skills plugin. It notices changed files by itself within a few seconds; no restart is needed. To add a skill, create `weftline/skills/<name>/SKILL.md` with the same header: `name` must equal the folder name, and `description` tells the model when to read it. The model follows skills as instructions, so add only text that you trust.
 
@@ -211,7 +212,7 @@ Restart the stack:
 docker compose start
 ```
 
-`mygo-ave-video` can be recreated with the download script and does not need a backup. `golalink-tools` only holds downloaded helper binaries and is recreated automatically.
+`video` can be recreated with the download script and does not need a backup. `golalink-tools` only holds downloaded helper binaries and is recreated automatically.
 
 ## Architecture note
 

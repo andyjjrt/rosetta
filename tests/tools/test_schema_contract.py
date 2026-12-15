@@ -13,6 +13,7 @@ import yaml
 from rosetta.chat.steps import TOOL_DETAILS, TOOL_LABELS
 from rosetta.tools.server import build_server
 from tests.tools.fakes import (
+    FakeGuildReader,
     FakeImageViewer,
     FakeMusicService,
     FakeMygoService,
@@ -30,7 +31,12 @@ EXPECTED_CONTRACTS_BINDS: dict[str, set[str]] = {
     "music_stop": {"user_id", "voice_channel_id"},
     "music_shuffle": {"user_id", "voice_channel_id"},
     "music_set_loop": {"user_id", "voice_channel_id"},
+    "music_remove": {"user_id", "voice_channel_id"},
+    "music_move": {"user_id", "voice_channel_id"},
     "music_queue": {"guild_id"},
+    "discord_read_messages": {"user_id", "guild_id", "channel_id", "message_id"},
+    "discord_search_messages": {"user_id", "guild_id", "channel_id", "message_id"},
+    "discord_server_info": {"guild_id"},
     "mygo_search": set(),
     "mygo_send": {"guild_id", "channel_id", "message_id"},
     "image_view": {"guild_id", "channel_id"},
@@ -95,7 +101,11 @@ def validate_weftline_config_against_tools(
 async def test_weftline_yaml_matches_live_mcp_schema() -> None:
     config = yaml.safe_load(WEFTLINE_YAML.read_text(encoding="utf-8"))
     server = build_server(
-        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+        FakeMusicService(),
+        FakeMygoService(),
+        FakeWorkspaceFiles(),
+        FakeImageViewer(),
+        FakeGuildReader(),
     )  # type: ignore[arg-type]
     tools = await server.list_tools()
     live_tools = {tool.name: tool.inputSchema for tool in tools}
@@ -111,7 +121,11 @@ async def test_schema_guard_fails_when_bind_is_renamed() -> None:
     play_binds["wrong_user_id"] = play_binds.pop("user_id")
 
     server = build_server(
-        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+        FakeMusicService(),
+        FakeMygoService(),
+        FakeWorkspaceFiles(),
+        FakeImageViewer(),
+        FakeGuildReader(),
     )  # type: ignore[arg-type]
     tools = await server.list_tools()
     live_tools = {tool.name: tool.inputSchema for tool in tools}
@@ -168,7 +182,11 @@ def test_members_see_a_label_for_every_tool() -> None:
 @pytest.mark.anyio
 async def test_shown_arguments_exist_in_the_bots_tools() -> None:
     server = build_server(
-        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+        FakeMusicService(),
+        FakeMygoService(),
+        FakeWorkspaceFiles(),
+        FakeImageViewer(),
+        FakeGuildReader(),
     )  # type: ignore[arg-type]
     for tool in await server.list_tools():
         shown = TOOL_DETAILS.get(f"rosetta.{tool.name}", ())

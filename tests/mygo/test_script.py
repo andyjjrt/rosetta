@@ -21,7 +21,7 @@ def write_executable(path: Path, body: str) -> None:
 def make_layout(tmp_path: Path) -> Path:
     layout = tmp_path / "repo"
     (layout / "scripts").mkdir(parents=True)
-    (layout / "mygo-ave-video").mkdir()
+    (layout / "video").mkdir()
     shutil.copy(SCRIPT, layout / "scripts" / SCRIPT.name)
     return layout
 
@@ -133,7 +133,7 @@ def expected_names() -> set[str]:
 def test_downloads_the_full_episode_set(tmp_path: Path) -> None:
     layout = make_layout(tmp_path)
     bin_dir, log_dir = make_fakes(tmp_path)
-    work = layout / "mygo-ave-video"
+    work = layout / "video"
     run_dir = tmp_path / "elsewhere"
     run_dir.mkdir()
 
@@ -153,7 +153,7 @@ def test_downloads_the_full_episode_set(tmp_path: Path) -> None:
 def test_second_run_downloads_nothing_and_keeps_files(tmp_path: Path) -> None:
     layout = make_layout(tmp_path)
     bin_dir, log_dir = make_fakes(tmp_path)
-    work = layout / "mygo-ave-video"
+    work = layout / "video"
     run_dir = tmp_path / "elsewhere"
     run_dir.mkdir()
     env = script_env(bin_dir, log_dir)
@@ -181,7 +181,7 @@ def test_second_run_downloads_nothing_and_keeps_files(tmp_path: Path) -> None:
 def test_failed_episode_leaves_no_partial_file(tmp_path: Path) -> None:
     layout = make_layout(tmp_path)
     bin_dir, log_dir = make_fakes(tmp_path)
-    work = layout / "mygo-ave-video"
+    work = layout / "video"
     run_dir = tmp_path / "elsewhere"
     run_dir.mkdir()
     env = script_env(bin_dir, log_dir, FAKE_FAIL_URL=FAIL_URL)

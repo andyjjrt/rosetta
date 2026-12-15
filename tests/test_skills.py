@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import importlib.util
 import re
+from enum import StrEnum
 from pathlib import Path
 
 import pytest
 
+from rosetta.guild import GuildErrorCode
 from rosetta.music.models import ErrorCode
 from rosetta.mygo.service import MygoErrorCode
 from rosetta.tools.server import build_server
 from tests.tools.fakes import (
+    FakeGuildReader,
     FakeImageViewer,
     FakeMusicService,
     FakeMygoService,
@@ -30,20 +33,29 @@ def test_the_server_accepts_every_skill() -> None:
     server = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(server)
 
-    assert server.scan_skills(SKILLS).keys() == {"music", "mygo-gif"}
+    skills = {"music", "mygo-gif", "discord-server"}
+    assert server.scan_skills(SKILLS).keys() == skills
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("skill", "prefix", "codes"),
-    [("music", "music_", ErrorCode), ("mygo-gif", "mygo_", MygoErrorCode)],
+    [
+        ("music", "music_", ErrorCode),
+        ("mygo-gif", "mygo_", MygoErrorCode),
+        ("discord-server", "discord_", GuildErrorCode),
+    ],
 )
 async def test_skill_covers_its_tools_and_codes(
-    skill: str, prefix: str, codes: type[ErrorCode] | type[MygoErrorCode]
+    skill: str, prefix: str, codes: type[StrEnum]
 ) -> None:
     text = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
     server = build_server(
-        FakeMusicService(), FakeMygoService(), FakeWorkspaceFiles(), FakeImageViewer()
+        FakeMusicService(),
+        FakeMygoService(),
+        FakeWorkspaceFiles(),
+        FakeImageViewer(),
+        FakeGuildReader(),
     )  # type: ignore[arg-type]
     tools = {tool.name for tool in await server.list_tools()}
 

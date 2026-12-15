@@ -23,7 +23,7 @@ Invalid settings stop startup: the bot prints the variable names and a short rea
 | `MCP_BEARER_TOKEN` | required | Bearer token for every MCP request. At least 32 characters after trimming. Use the same value in Weftline. Generate it with `openssl rand -hex 24`. |
 | `MCP_ALLOWED_HOSTS` | `["127.0.0.1", "localhost"]` | JSON list of accepted HTTP `Host` headers. Must not be empty and must not contain blank entries. Production Compose uses `["rosetta"]`; local development also needs `host.docker.internal`. |
 | `MUSIC_VOLUME` | `20` | Player volume from 0 to 1000. There is no normalization; 20 is the previous default. |
-| `MYGO_DIR` | `mygo-ave-video` | Directory containing `data.json` and `{season}-{episode}.mp4` files. Production Compose uses `/app/mygo-ave-video`. |
+| `MYGO_DIR` | `video` | Directory containing `data.json` and `{season}-{episode}.mp4` files. Production Compose uses `/app/video`. |
 | `WORKSPACE_URL` | `http://127.0.0.1:18001` | Base URL from which the bot downloads files that the model exported. Production Compose uses `http://workspace:8001`. |
 | `WORKSPACE_FILES_TOKEN` | empty; required when the workspace runs | Bearer token for those downloads, shared with the workspace server. Must differ from `WORKSPACE_TOKEN`. Without it the bot cannot post workspace files. |
 | `DATA_DIR` | `.data/rosetta` | Directory for `guild-policies.json` and `pending-runs.json`. Production Compose uses `/app/.data/rosetta`. |
@@ -55,7 +55,7 @@ Only Compose reads these.
 | `COMPOSE_PROFILES` | empty | Optional services of the production file: `workspace`, `browser`, or `workspace,browser`. |
 | `LLM_NETWORK` | `proxy` | Existing Docker network that `docker-compose.proxy.yaml` connects Weftline to. |
 | `HOST_DATA_DIR` | `./.data` | Directory on the host for the bot's data in production. |
-| `HOST_MYGO_DIR` | `./mygo-ave-video` | Directory on the host with the MyGO videos in production. |
+| `HOST_MYGO_DIR` | `./video` | Directory on the host with the MyGO videos in production. |
 | `KVM_GID` | required by the development Compose file | Numeric group that owns `/dev/kvm`; the output of `stat -c %g /dev/kvm`. |
 
 ## Golalink variables

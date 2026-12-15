@@ -72,6 +72,7 @@ async def render(
         aclose = getattr(iterator, "aclose", None)
 
     state = _RenderState()
+    started_at = anyio.current_time()
     terminal: Completed | Failed | Cancelled | None = None
     reader_error: Exception | None = None
     update_event = anyio.Event()
@@ -149,7 +150,8 @@ async def render(
         if reader_error is not None:
             raise reader_error
 
-        chunks = _final_chunks(terminal, str(state.steps))
+        summary = state.steps.summary(anyio.current_time() - started_at)
+        chunks = _final_chunks(terminal, summary)
         await _deliver_final(preview, chunks, state.last_shown, edit_interval)
     finally:
         if callable(aclose):
@@ -165,7 +167,7 @@ def _format_preview(state: _RenderState) -> str:
 
 
 def _final_chunks(
-    terminal: Completed | Failed | Cancelled | None, steps: str
+    terminal: Completed | Failed | Cancelled | None, summary: str
 ) -> list[str]:
     match terminal:
         case Completed(text=text):
@@ -176,8 +178,9 @@ def _final_chunks(
             answer = FAILED_REPLY
         case unreachable:
             assert_never(unreachable)
-    # The steps stay, so that members can see what the answer is based on.
-    return split_message(f"{steps}\n\n{answer}" if steps else answer, FINAL_CHUNK_LIMIT)
+    return split_message(
+        f"{summary}\n\n{answer}" if summary else answer, FINAL_CHUNK_LIMIT
+    )
 
 
 async def _deliver_final(

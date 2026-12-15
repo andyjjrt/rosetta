@@ -9,14 +9,23 @@ from PIL import Image
 from pydantic import SecretStr
 
 from rosetta.config import McpSettings
+from rosetta.guild import (
+    ChannelRef,
+    GuildErrorCode,
+    GuildFailure,
+    MessageSearchResult,
+    MessagesResult,
+)
 from rosetta.images import ImageFailure, Picture
 from rosetta.music.models import (
     ActionResult,
     ErrorCode,
     Failure,
     LoopMode,
+    MoveResult,
     PlayResult,
     QueueResult,
+    RemoveResult,
     SearchResult,
     SkipResult,
     TrackInfo,
@@ -161,6 +170,18 @@ class FakeMusicService:
             return self.failure
         return ActionResult()
 
+    async def remove(self, **kwargs: Any) -> RemoveResult | Failure:
+        self.calls.append(("remove", kwargs))
+        if self.error is not None:
+            raise self.error
+        return self.failure or RemoveResult(removed=("Haruhikage",), remaining=0)
+
+    async def move(self, **kwargs: Any) -> MoveResult | Failure:
+        self.calls.append(("move", kwargs))
+        if self.error is not None:
+            raise self.error
+        return self.failure or MoveResult(title="Haruhikage", position=1)
+
     async def queue(self, *, guild_id: int, limit: int = 10) -> QueueResult | Failure:
         self.calls.append(("queue", {"guild_id": guild_id, "limit": limit}))
         if self.error is not None:
@@ -248,6 +269,29 @@ class FakeImageViewer:
         buffer = io.BytesIO()
         Image.new("RGB", (8, 8), "red").save(buffer, "PNG")
         return Picture(buffer.getvalue(), "image/png", 8, 8, frames=3)
+
+
+class FakeGuildReader:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def read(self, **kwargs: Any) -> MessagesResult:
+        self.calls.append(("read", kwargs))
+        return MessagesResult(
+            now="2026-01-01T00:00:00Z",
+            channel=ChannelRef(id="1", name="general"),
+            messages=(),
+        )
+
+    async def search(self, **kwargs: Any) -> MessageSearchResult:
+        self.calls.append(("search", kwargs))
+        return MessageSearchResult(
+            now="2026-01-01T00:00:00Z", total=0, messages=(), has_more=False
+        )
+
+    async def server_info(self, **kwargs: Any) -> GuildFailure:
+        self.calls.append(("server_info", kwargs))
+        return GuildFailure(code=GuildErrorCode.UNAVAILABLE, message="x")
 
 
 def make_not_playing_failure() -> Failure:

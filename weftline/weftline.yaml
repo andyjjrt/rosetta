@@ -37,6 +37,9 @@ agents:
   rosetta-bot:
     model: main
     prompt: prompts/discord-bot.md
+    # Model calls per answer. At the limit the run fails without an answer; the
+    # default of 20 is tight for looking something up and then drawing it.
+    max_turns: 40
     tools:
       skills.view:
         replay: safe
@@ -68,6 +71,16 @@ agents:
         bind:
           user_id: discord.user_id
           voice_channel_id: discord.voice_channel_id
+      rosetta.music_remove:
+        replay: unsafe
+        bind:
+          user_id: discord.user_id
+          voice_channel_id: discord.voice_channel_id
+      rosetta.music_move:
+        replay: unsafe
+        bind:
+          user_id: discord.user_id
+          voice_channel_id: discord.voice_channel_id
       rosetta.music_queue:
         replay: safe
         bind:
@@ -81,6 +94,24 @@ agents:
           guild_id: discord.guild_id
           channel_id: discord.channel_id
           message_id: discord.message_id
+      rosetta.discord_read_messages:
+        replay: safe
+        bind:
+          user_id: discord.user_id
+          guild_id: discord.guild_id
+          channel_id: discord.channel_id
+          message_id: discord.message_id
+      rosetta.discord_search_messages:
+        replay: safe
+        bind:
+          user_id: discord.user_id
+          guild_id: discord.guild_id
+          channel_id: discord.channel_id
+          message_id: discord.message_id
+      rosetta.discord_server_info:
+        replay: safe
+        bind:
+          guild_id: discord.guild_id
       rosetta.image_view:
         replay: safe
         timeout: 60s

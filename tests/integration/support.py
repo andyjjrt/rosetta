@@ -32,6 +32,7 @@ from rosetta.chat.weftline import WeftlineRuns
 from rosetta.tools.runtime import McpRuntime
 from rosetta.tools.server import build_server
 from tests.tools.fakes import (
+    FakeGuildReader,
     FakeImageViewer,
     FakeMusicService,
     FakeMygoService,
@@ -465,12 +466,15 @@ class Environment:
     mcp_port: int
     mcp_token: str
     mcp_failures: list[Exception] = field(default_factory=list)
+    guild: FakeGuildReader = field(default_factory=FakeGuildReader)
     mcp: McpRuntime | None = None
 
     async def start_mcp(self) -> None:
         if self.mcp is not None:
             return
-        server = build_server(self.music, self.mygo, self.workspace, FakeImageViewer())  # type: ignore[arg-type]
+        server = build_server(
+            self.music, self.mygo, self.workspace, FakeImageViewer(), self.guild
+        )  # type: ignore[arg-type]
         settings = make_mcp_settings(port=self.mcp_port, token=self.mcp_token)
         runtime = McpRuntime(server, settings, self.mcp_failures.append)
         self.mcp = runtime
@@ -836,7 +840,7 @@ async def wait_for_tools(
         await session.handle(message)
         tools = session.env.llm.requests[-1].get("tools") or []
         last_count = len(tools)
-        if last_count == 13:
+        if last_count == 18:
             return tools
         index += 1
         await asyncio.sleep(0.1)

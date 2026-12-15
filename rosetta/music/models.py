@@ -23,6 +23,7 @@ class ErrorCode(StrEnum):
     PLAYER_CHANNEL_CONFLICT = "player_channel_conflict"
     NOT_PLAYING = "not_playing"
     NO_TRACKS_FOUND = "no_tracks_found"
+    POSITION_NOT_FOUND = "position_not_found"
 
 
 class _FrozenModel(BaseModel):
@@ -41,6 +42,11 @@ class TrackInfo(_FrozenModel):
     duration_ms: int
     uri: str | None
     thumbnail: str | None
+
+
+class QueuedTrack(TrackInfo):
+    # 1 plays next.
+    position: int
 
 
 class SearchResult(_FrozenModel):
@@ -72,5 +78,17 @@ class QueueResult(_FrozenModel):
     position_ms: int
     paused: bool
     loop: LoopMode
-    upcoming: tuple[TrackInfo, ...]
+    upcoming: tuple[QueuedTrack, ...]
     total: int
+
+
+class RemoveResult(_FrozenModel):
+    ok: Literal[True] = True
+    removed: tuple[str, ...]
+    remaining: int
+
+
+class MoveResult(_FrozenModel):
+    ok: Literal[True] = True
+    title: str
+    position: int

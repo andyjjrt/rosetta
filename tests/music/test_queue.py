@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from rosetta.music.models import LoopMode
 from rosetta.music.queue import MusicQueue
 
@@ -98,3 +100,31 @@ def test_enqueue_top_preserves_order_and_clear_resets() -> None:
     assert q.now_playing is None
     assert q.upcoming == ()
     assert q.loop is LoopMode.OFF
+
+
+def test_remove_takes_all_positions_from_the_same_listing() -> None:
+    q: MusicQueue[str] = MusicQueue()
+    q.enqueue(["now", "A", "B", "C", "D"])
+    q.advance()
+
+    assert q.remove([3, 1, 3]) == ("A", "C")
+    assert q.upcoming == ("B", "D")
+    for bad in ([1, 3], [0], [-1]):
+        with pytest.raises(IndexError):
+            q.remove(bad)
+    assert q.upcoming == ("B", "D")
+    assert q.now_playing == "now"
+
+
+def test_move_reaches_both_ends() -> None:
+    q: MusicQueue[str] = MusicQueue()
+    q.enqueue(["A", "B", "C"])
+
+    assert q.move(3, 1) == ("C", 1)
+    assert q.upcoming == ("C", "A", "B")
+    assert q.move(1, 99) == ("C", 3)
+    assert q.upcoming == ("A", "B", "C")
+    assert q.move(1, 2) == ("A", 2)
+    assert q.upcoming == ("B", "A", "C")
+    with pytest.raises(IndexError):
+        q.move(4, 1)

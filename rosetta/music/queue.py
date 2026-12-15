@@ -50,6 +50,33 @@ class MusicQueue[T]:
             self._upcoming.extend(tracks)
         return len(tracks)
 
+    def remove(self, positions: Sequence[int]) -> tuple[T, ...]:
+        """Remove upcoming tracks by position, where 1 plays next.
+
+        Raise IndexError and remove nothing if one of them does not exist.
+        """
+        items = list(self._upcoming)
+        chosen = {self._index(position) for position in positions}
+        self._upcoming = deque(t for i, t in enumerate(items) if i not in chosen)
+        return tuple(items[i] for i in sorted(chosen))
+
+    def move(self, position: int, to: int) -> tuple[T, int]:
+        """Move an upcoming track and return it with its new position.
+
+        A target past the end means the end. Raise IndexError if there is no track.
+        """
+        index = self._index(position)
+        track = self._upcoming[index]
+        del self._upcoming[index]
+        target = min(max(to, 1), len(self._upcoming) + 1)
+        self._upcoming.insert(target - 1, track)
+        return track, target
+
+    def _index(self, position: int) -> int:
+        if not 1 <= position <= len(self._upcoming):
+            raise IndexError(position)
+        return position - 1
+
     def shuffle(self) -> None:
         items = list(self._upcoming)
         random.shuffle(items)

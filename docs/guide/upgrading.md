@@ -10,7 +10,7 @@ The new bot is not a drop-in replacement for the old one. The chat agent moved t
 - `/settings` is the only slash command. It works in servers only, and only for the bot's owner.
 - Kubernetes node discovery is removed. List every audio node in `GOLALINK_URLS`.
 - Volume normalization is removed. `MUSIC_VOLUME` sets the player volume, default 20.
-- MCP is always enabled. The bot serves twelve tools to Weftline.
+- MCP is always enabled. The bot serves seventeen tools to Weftline.
 - Discord application emojis are no longer used.
 - The production Compose file has four services, `rosetta`, `weftline`, `skills`, and `golalink`, and optional ones for running code and browsing. It publishes no ports.
 
@@ -63,7 +63,7 @@ The table maps the old names from the previous `.env.example` and `rosetta/utils
 | - | `GOLALINK_URLS` | New; JSON list of audio node URLs. |
 | - | `GOLALINK_PASSWORD` | New name for the old node password. |
 | - | `MUSIC_VOLUME` | New; 0 to 1000, default 20. |
-| - | `MYGO_DIR` | New; defaults to `mygo-ave-video`. |
+| - | `MYGO_DIR` | New; defaults to `video`. Before 0.13.0-beta3 it was `mygo-ave-video`: rename the folder, or set `HOST_MYGO_DIR` (production) or `MYGO_DIR`. |
 | - | `DATA_DIR` | New; defaults to `.data/rosetta`. |
 
 The full list with defaults and validation rules is in [Configuration](configuration.md).

@@ -41,3 +41,17 @@ def test_long_blank_and_odd_arguments() -> None:
     assert _line("browser.open", {"url": "x" * 500}).count("x") == 79
     for value in ("", " \n", None, 5):
         assert _line("browser.open", {"url": value}) == "-# 🌐 Opening a web page…"
+
+
+def test_summary_counts_calls_and_time() -> None:
+    steps = Steps()
+    steps.start("c0", "skills.view", {})
+    assert steps.summary(3) == ""
+    steps.start("c1", "rosetta.music_queue", {})
+    steps.finish("c1", True)
+    assert steps.summary(2.34) == "-# 🔧 1 tool call · 2.3s"
+    steps.start("c2", "rosetta.music_skip", {})
+    steps.finish("c2", False, "not_playing")
+    assert steps.summary(9.96) == "-# 🔧 2 tool calls (1 failed) · 10s"
+    assert steps.summary(59.7) == "-# 🔧 2 tool calls (1 failed) · 1m 0s"
+    assert steps.summary(125) == "-# 🔧 2 tool calls (1 failed) · 2m 5s"
